@@ -6,9 +6,9 @@ return [
 
     // Form
     'code_label' => 'Kode',
-    'code_placeholder' => 'cth: x_tjkt_1, tamu_eksternal',
+    'code_placeholder' => 'cth: x_tjkt_a, tamu_eksternal',
     'display_name_label' => 'Nama Tampil',
-    'display_name_placeholder' => 'cth: X TJKT 1, Tamu / Eksternal',
+    'display_name_placeholder' => 'cth: X TJKT A, Tamu / Eksternal',
 
     // Table
     'group_label' => 'Grup',

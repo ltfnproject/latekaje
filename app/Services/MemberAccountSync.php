@@ -86,7 +86,7 @@ class MemberAccountSync
             default => Group::query()
                 ->whereNotIn('key', ['guru', 'karyawan', 'guru_staf', 'tamu_eksternal'])
                 ->orderBy('label')
-                ->value('label') ?? 'X TJKT 1',
+                ->value('label') ?? 'X TJKT A',
         };
 
         return self::ensureGroupExists($label) ?? $label;

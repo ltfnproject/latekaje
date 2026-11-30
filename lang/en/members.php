@@ -10,7 +10,7 @@ return [
     'full_name_label' => 'Full Name',
     'name_label' => 'Name',
     'group_label' => 'Group',
-    'group_placeholder' => 'e.g.: X TJKT 1',
+    'group_placeholder' => 'e.g.: X TJKT A',
     'member_type_label' => 'Member Category',
     'type_student' => 'Student',
     'type_teacher' => 'Teacher',

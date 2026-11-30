@@ -29,11 +29,11 @@ class UnifiedAccountManagementTest extends TestCase
     {
         $this->assertFalse(MemberResource::shouldRegisterNavigation(), 'Menu Anggota terpisah harus disembunyikan');
 
-        Group::firstOrCreate(['label' => 'X TJKT 1']);
+        Group::firstOrCreate(['key' => 'x_tjkt_a'], ['label' => 'X TJKT A']);
         $member = Member::create([
             'code' => '998123',
             'name' => 'Siswa Domain SMKW9',
-            'group' => 'X TJKT 1',
+            'group' => 'X TJKT A',
             'member_type' => Member::TYPE_STUDENT,
             'birth_date' => '2009-04-15',
             'aktif' => true,
@@ -70,10 +70,10 @@ class UnifiedAccountManagementTest extends TestCase
             ['name' => 'Prakerin Uji Akun', 'code' => 'UAMAST01', 'password' => 'secret1234', 'role' => 'assistant', 'is_active' => true, 'must_change_password' => false],
         );
 
-        Group::firstOrCreate(['label' => 'XI TJKT 1']);
+        Group::firstOrCreate(['key' => 'xi_tjkt_a'], ['label' => 'XI TJKT A']);
         $studentMember = Member::updateOrCreate(
             ['code' => 'UAMSTU01'],
-            ['name' => 'Siswa Uji Promosi', 'group' => 'XI TJKT 1', 'member_type' => Member::TYPE_STUDENT, 'birth_date' => '2008-05-10', 'aktif' => true],
+            ['name' => 'Siswa Uji Promosi', 'group' => 'XI TJKT A', 'member_type' => Member::TYPE_STUDENT, 'birth_date' => '2008-05-10', 'aktif' => true],
         );
         $studentUser = User::updateOrCreate(
             ['email' => 'uamstu01@smkw9jepara.sch.id'],
@@ -123,7 +123,7 @@ class UnifiedAccountManagementTest extends TestCase
                     'role' => 'users',
                     'is_active' => true,
                     'member_type' => Member::TYPE_STUDENT,
-                    'member_group' => 'XI TJKT 1',
+                    'member_group' => 'XI TJKT A',
                     'member_birth_date' => '2009-01-20',
                 ])
                 ->call('create')
@@ -134,7 +134,7 @@ class UnifiedAccountManagementTest extends TestCase
             $this->assertSame('uamnew01@smkw9jepara.sch.id', $createdByToolman->email);
             $this->assertNotNull($createdByToolman->member_id);
 
-            // Toolman BOLEH mempromosikan Siswa -> Admin Prakerin (member_id & kelas XI TJKT 1 tetap utuh!)
+            // Toolman BOLEH mempromosikan Siswa -> Admin Prakerin (member_id & kelas XI TJKT A tetap utuh!)
             Livewire::test(EditUser::class, ['record' => $studentUser->getRouteKey()])
                 ->fillForm([
                     'role' => 'assistant',
@@ -145,7 +145,7 @@ class UnifiedAccountManagementTest extends TestCase
             $studentUser->refresh();
             $this->assertSame('assistant', $studentUser->role);
             $this->assertSame($studentMember->id, $studentUser->member_id, 'promosi ke Prakerin tidak boleh menghapus tautan Member');
-            $this->assertSame('XI TJKT 1', $studentUser->resolvedMember()?->group);
+            $this->assertSame('XI TJKT A', $studentUser->resolvedMember()?->group);
 
             // Toolman BOLEH menurunkan kembali Admin Prakerin -> Peminjam
             Livewire::test(EditUser::class, ['record' => $studentUser->getRouteKey()])
@@ -362,11 +362,11 @@ class UnifiedAccountManagementTest extends TestCase
 
         $memberA = Member::updateOrCreate(
             ['code' => 'UAMDASH01'],
-            ['name' => 'Siswa Dashboard A', 'group' => 'XI TJKT 1', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Dashboard A', 'group' => 'XI TJKT A', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
         $memberB = Member::updateOrCreate(
             ['code' => 'UAMDASH02'],
-            ['name' => 'Siswa Dashboard B Rahasia', 'group' => 'XI TJKT 2', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Dashboard B Rahasia', 'group' => 'XI TJKT B', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
 
         $borrowerA = User::updateOrCreate(

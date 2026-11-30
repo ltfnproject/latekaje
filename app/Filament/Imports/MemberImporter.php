@@ -33,7 +33,7 @@ class MemberImporter extends Importer
                 ->label(__('members.import_col_group'))
                 ->requiredMapping()
                 ->rules(['required', 'string', 'max:255'])
-                ->examples(['X TJKT 1', 'GURU', 'KARYAWAN'])
+                ->examples(['X TJKT A', 'GURU', 'KARYAWAN'])
                 ->fillRecordUsing(fn () => null),
 
             ImportColumn::make('member_type')

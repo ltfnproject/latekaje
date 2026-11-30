@@ -63,9 +63,9 @@ class DatabaseSeeder extends Seeder
         );
 
         foreach ([
-            ['1001', 'Budi Santoso', 'X TJKT 1', Member::TYPE_STUDENT, '2009-05-14'],
-            ['1002', 'Siti Aminah', 'X TJKT 1', Member::TYPE_STUDENT, '2009-08-21'],
-            ['1003', 'Andi Pratama', 'X TJKT 2', Member::TYPE_STUDENT, '2009-11-03'],
+            ['1001', 'Budi Santoso', 'X TJKT A', Member::TYPE_STUDENT, '2009-05-14'],
+            ['1002', 'Siti Aminah', 'X TJKT A', Member::TYPE_STUDENT, '2009-08-21'],
+            ['1003', 'Andi Pratama', 'X TJKT B', Member::TYPE_STUDENT, '2009-11-03'],
         ] as [$code, $name, $group, $memberType, $birthDate]) {
             Group::firstOrCreate(['key' => \Illuminate\Support\Str::slug($group, '_')], ['label' => $group]);
             Member::firstOrCreate(
@@ -81,12 +81,12 @@ class DatabaseSeeder extends Seeder
         }
 
         foreach ([
-            'x_tjkt_1' => 'X TJKT 1',
-            'x_tjkt_2' => 'X TJKT 2',
-            'xi_tjkt_1' => 'XI TJKT 1',
-            'xi_tjkt_2' => 'XI TJKT 2',
-            'xii_tjkt_1' => 'XII TJKT 1',
-            'xii_tjkt_2' => 'XII TJKT 2',
+            'x_tjkt_a' => 'X TJKT A',
+            'x_tjkt_b' => 'X TJKT B',
+            'xi_tjkt_a' => 'XI TJKT A',
+            'xi_tjkt_b' => 'XI TJKT B',
+            'xii_tjkt_a' => 'XII TJKT A',
+            'xii_tjkt_b' => 'XII TJKT B',
             'guru' => 'GURU',
             'karyawan' => 'KARYAWAN',
             'guru_staf' => 'GURU / STAF',
@@ -123,7 +123,7 @@ class DatabaseSeeder extends Seeder
             }
 
             try {
-                LoanService::borrow($items[0]->id, 'Budi Santoso', 'X TJKT 1');
+                LoanService::borrow($items[0]->id, 'Budi Santoso', 'X TJKT A');
             } catch (\Throwable $e) {
                 // Skip demo loan if it already exists or item is unavailable.
             }

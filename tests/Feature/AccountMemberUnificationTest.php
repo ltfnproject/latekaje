@@ -41,7 +41,7 @@ class AccountMemberUnificationTest extends TestCase
             ]);
             $mSiswa = MemberAccountSync::syncFromUser($siswa, [
                 'member_type' => Member::TYPE_STUDENT,
-                'group' => 'xi tjkt 1', // sengaja huruf kecil untuk uji normalisasi grup
+                'group' => 'xi tjkt a', // sengaja huruf kecil untuk uji normalisasi grup
                 'birth_date' => '2009-02-15',
             ]);
 
@@ -65,7 +65,7 @@ class AccountMemberUnificationTest extends TestCase
             $this->assertNotNull($mSiswa);
             $this->assertSame($mSiswa->id, $siswa->member_id);
             $this->assertTrue($siswa->isStudent());
-            $this->assertSame('XI TJKT 1', $siswa->borrowerGroup(), 'huruf kapital grup harus dinormalisasi cocok dengan tabel groups');
+            $this->assertSame('XI TJKT A', $siswa->borrowerGroup(), 'huruf kapital grup harus dinormalisasi cocok dengan tabel groups');
             $this->assertTrue(Group::where('label', 'GURU')->exists());
             $this->assertTrue(Group::where('label', 'KARYAWAN')->exists());
         } finally {
@@ -241,6 +241,72 @@ class AccountMemberUnificationTest extends TestCase
             $this->assertLessThan($positions['u_nocode'], $positions['u_10010']);
         } finally {
             $created->each->delete();
+        }
+    }
+
+    public function test_tjkt_class_groups_renamed_to_ab_and_non_class_groups_preserved(): void
+    {
+        $migration = require database_path('migrations/2026_11_30_000001_rename_tjkt_class_groups_to_ab.php');
+
+        // Simulasikan sisa data lama XII TJKT 2 (grup, member, loan) serta grup GURU yang harus utuh
+        Group::firstOrCreate(['key' => 'xii_tjkt_2'], ['label' => 'XII TJKT 2']);
+
+        $legacyMember = Member::updateOrCreate(
+            ['code' => 'MIGCLS01'],
+            [
+                'name' => 'Siswa Migrasi Kelas',
+                'group' => 'XII TJKT 2',
+                'member_type' => Member::TYPE_STUDENT,
+                'aktif' => true,
+            ],
+        );
+
+        $legacyLoan = \App\Models\Loan::create([
+            'member_id' => $legacyMember->id,
+            'borrower_name' => $legacyMember->name,
+            'group' => 'XII TJKT 2',
+            'code' => $legacyMember->code,
+            'status' => \App\Models\Loan::STATUS_RETURNED,
+            'tanggal_pinjam' => now()->subDay(),
+            'tanggal_kembali' => now(),
+        ]);
+
+        try {
+            $migration->up();
+
+            foreach ([
+                'x_tjkt_a' => 'X TJKT A',
+                'x_tjkt_b' => 'X TJKT B',
+                'xi_tjkt_a' => 'XI TJKT A',
+                'xi_tjkt_b' => 'XI TJKT B',
+                'xii_tjkt_a' => 'XII TJKT A',
+                'xii_tjkt_b' => 'XII TJKT B',
+            ] as $key => $label) {
+                $this->assertTrue(
+                    Group::where('key', $key)->where('label', $label)->exists(),
+                    "Grup {$label} ({$key}) wajib tersedia",
+                );
+            }
+
+            foreach (['X TJKT 1', 'X TJKT 2', 'XI TJKT 1', 'XI TJKT 2', 'XII TJKT 1', 'XII TJKT 2'] as $oldLabel) {
+                $this->assertFalse(
+                    Group::where('label', $oldLabel)->exists(),
+                    "Grup lama {$oldLabel} harus sudah ter-rename/tergabung",
+                );
+            }
+
+            foreach (['GURU', 'KARYAWAN'] as $keepLabel) {
+                $this->assertTrue(
+                    Group::where('label', $keepLabel)->exists(),
+                    "Grup {$keepLabel} wajib tetap dipertahankan",
+                );
+            }
+
+            $this->assertSame('XII TJKT B', $legacyMember->fresh()->group);
+            $this->assertSame('XII TJKT B', $legacyLoan->fresh()->group);
+        } finally {
+            $legacyLoan->delete();
+            $legacyMember->delete();
         }
     }
 }

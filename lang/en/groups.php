@@ -6,9 +6,9 @@ return [
 
     // Form
     'code_label' => 'Code',
-    'code_placeholder' => 'e.g.: x_tjkt_1, external_guest',
+    'code_placeholder' => 'e.g.: x_tjkt_a, external_guest',
     'display_name_label' => 'Display Name',
-    'display_name_placeholder' => 'e.g.: X TJKT 1, External Guest',
+    'display_name_placeholder' => 'e.g.: X TJKT A, External Guest',
 
     // Table
     'group_label' => 'Group',

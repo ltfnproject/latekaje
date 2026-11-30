@@ -10,7 +10,7 @@ return [
     'full_name_label' => 'Nama Lengkap',
     'name_label' => 'Nama',
     'group_label' => 'Grup',
-    'group_placeholder' => 'cth: X TJKT 1',
+    'group_placeholder' => 'cth: X TJKT A',
     'member_type_label' => 'Kategori Anggota',
     'type_student' => 'Siswa',
     'type_teacher' => 'Guru',

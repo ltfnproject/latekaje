@@ -50,10 +50,10 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
             ['name' => 'Toolman Parsial 3B', 'password' => 'secret1234', 'role' => 'staff', 'is_active' => true, 'must_change_password' => false],
         );
 
-        Group::firstOrCreate(['label' => 'XI TJKT 2']);
+        Group::firstOrCreate(['key' => 'xi_tjkt_b'], ['label' => 'XI TJKT B']);
         $member = Member::updateOrCreate(
             ['code' => 'P3BPART01'],
-            ['name' => 'Siswa Parsial 3B', 'group' => 'XI TJKT 2', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Parsial 3B', 'group' => 'XI TJKT B', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
 
         $gudang = Location::where('key', 'gudang')->firstOrFail();
@@ -207,14 +207,14 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
             ['name' => 'Prakerin Verif 3B', 'password' => 'secret1234', 'role' => 'assistant', 'is_active' => true, 'must_change_password' => false],
         );
 
-        Group::firstOrCreate(['label' => 'XII TJKT 2']);
+        Group::firstOrCreate(['key' => 'xii_tjkt_b'], ['label' => 'XII TJKT B']);
         $studentMember = Member::updateOrCreate(
             ['code' => 'P3BVER01'],
-            ['name' => 'Siswa Verif 3B', 'group' => 'XII TJKT 2', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Verif 3B', 'group' => 'XII TJKT B', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
         $otherMember = Member::updateOrCreate(
             ['code' => 'P3BVER02'],
-            ['name' => 'Siswa Lain 3B', 'group' => 'XII TJKT 2', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Lain 3B', 'group' => 'XII TJKT B', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
         $studentUser = User::updateOrCreate(
             ['email' => 'p3b-ver-stu1@latekaje.test'],

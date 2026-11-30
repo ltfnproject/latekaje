@@ -169,10 +169,10 @@ class Phase3ACheckoutAndKitTest extends TestCase
             ['name' => 'Toolman Cart 3A', 'password' => 'secret1234', 'role' => 'staff', 'is_active' => true, 'must_change_password' => false],
         );
 
-        Group::firstOrCreate(['label' => 'XI TJKT 1']);
+        Group::firstOrCreate(['key' => 'xi_tjkt_a'], ['label' => 'XI TJKT A']);
         $member = Member::updateOrCreate(
             ['code' => 'P3AMEM01'],
-            ['name' => 'Siswa Keranjang 3A', 'group' => 'XI TJKT 1', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Keranjang 3A', 'group' => 'XI TJKT A', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
 
         $gudang = Location::where('key', 'gudang')->firstOrFail();
@@ -311,14 +311,14 @@ class Phase3ACheckoutAndKitTest extends TestCase
             ['name' => 'Prakerin ACC 3A', 'password' => 'secret1234', 'role' => 'assistant', 'is_active' => true, 'must_change_password' => false],
         );
 
-        Group::firstOrCreate(['label' => 'XII TJKT 1']);
+        Group::firstOrCreate(['key' => 'xii_tjkt_a'], ['label' => 'XII TJKT A']);
         $studentMember = Member::updateOrCreate(
             ['code' => 'P3ASTU01'],
-            ['name' => 'Siswa Kritis 3A', 'group' => 'XII TJKT 1', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Kritis 3A', 'group' => 'XII TJKT A', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
         $otherMember = Member::updateOrCreate(
             ['code' => 'P3ASTU02'],
-            ['name' => 'Siswa Lain 3A', 'group' => 'XII TJKT 1', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
+            ['name' => 'Siswa Lain 3A', 'group' => 'XII TJKT A', 'member_type' => Member::TYPE_STUDENT, 'aktif' => true],
         );
         $studentUser = User::updateOrCreate(
             ['email' => 'p3a-acc-stu@latekaje.test'],

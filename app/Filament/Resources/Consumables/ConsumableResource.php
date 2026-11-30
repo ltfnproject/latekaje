@@ -219,12 +219,12 @@ class ConsumableResource extends Resource
 
                         TextInput::make('recipient_name')
                             ->label('Nama Penerima / Penanggung Jawab')
-                            ->placeholder('cth: XI TJKT 1 / Pak Budi')
+                            ->placeholder('cth: XI TJKT A / Pak Budi')
                             ->maxLength(150),
 
                         TextInput::make('recipient_group')
                             ->label('Kelas / Unit (Opsional)')
-                            ->placeholder('cth: XI TJKT 1 / Praktik FO')
+                            ->placeholder('cth: XI TJKT A / Praktik FO')
                             ->maxLength(100),
 
                         Textarea::make('purpose')
