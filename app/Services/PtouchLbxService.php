@@ -977,6 +977,9 @@ class PtouchLbxService
         $qrStyle->setAttribute('mbcs', 'auto');
         $qrStyle->setAttribute('joint', '1');
         $qrStyle->setAttribute('version', $qrVersion);
+        if ($qrVersion !== 'auto') {
+            $qrStyle->setAttribute('changeVersionDrag', 'false');
+        }
         $barcode->appendChild($qrStyle);
 
         $data = $doc->createElementNS(self::NS_PT, 'pt:data');

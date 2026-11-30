@@ -524,6 +524,7 @@ class Phase25PrintAndCatalogTest extends TestCase
                             $this->assertStringNotContainsString('effect="OUTLINE"', $labelXml);
                             $this->assertStringContainsString('cellSize="1.6pt"', $labelXml);
                             $this->assertStringContainsString('version="3"', $labelXml);
+                            $this->assertStringContainsString('changeVersionDrag="false"', $labelXml);
                             $this->assertStringContainsString('name="Segoe UI Black"', $labelXml);
                             $this->assertStringContainsString('weight="900"', $labelXml);
                             $this->assertStringContainsString('weight="400"', $labelXml);
