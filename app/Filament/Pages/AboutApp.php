@@ -55,7 +55,7 @@ class AboutApp extends Page
     {
         return match ($this->currentRole) {
             'superadmin' => 'Anda memiliki kendali penuh atas sistem, hak akses kustom (ACL), integrasi notifikasi WA/Webhook, pemeliharaan sistem, dan seluruh jejak audit.',
-            'admin' => 'Sebagai Ketua Kompetensi Keahlian (KKK), Anda mengelola katalog master, anggaran & barang masuk, delegasi sementara ke Toolman, persetujuan alat kritis/PJBL, serta penetapan Afkir.',
+            'admin' => 'Sebagai Ketua Kompetensi Keahlian (KKK), Anda mengelola katalog master, anggaran & barang masuk, delegasi sementara ke Toolman, persetujuan alat kritis/Berjangka, serta penetapan Afkir.',
             'staff' => 'Sebagai Toolman / Teknisi Gudang TJKT, Anda menjalankan layanan harian pinjam–kembali, ACC alat kritis, verifikasi foto pengembalian, cetak QR, servis tiket, serta rotasi Admin Prakerin.',
             'assistant' => 'Sebagai Admin TJKT (Prakerin), Anda membantu operasional loket harian: input pinjam/kembali reguler, cek stok unit/wadah/BHP, cetak stiker QR, dan pelaporan kerusakan.',
             default => 'Gunakan akun sekolah Anda untuk meminjam alat secara mandiri melalui Kamera HP, memantau status persetujuan/verifikasi, dan melihat riwayat peminjaman Anda.',
@@ -99,7 +99,7 @@ class AboutApp extends Page
                 [
                     'num' => '04',
                     'title' => 'Keranjang Pinjam, Kit 1× Scan & ACC',
-                    'desc' => 'Checkout 1 layar (USB Scanner & Kamera HP) mencampur Unit, Kit Custom 1× Scan, & Wadah Massal, mode Harian vs PJBL, ACC selektif, verifikasi foto, & tutup paksa darurat.',
+                    'desc' => 'Checkout 1 layar (USB Scanner & Kamera HP) mencampur Unit, Kit Custom 1× Scan, & Wadah Massal, mode Harian vs Berjangka, ACC selektif, verifikasi foto, & tutup paksa darurat.',
                 ],
                 [
                     'num' => '05',
@@ -130,8 +130,8 @@ class AboutApp extends Page
                 ],
                 [
                     'num' => '04',
-                    'title' => 'Peminjaman, ACC Kritis/PJBL & Verifikasi',
-                    'desc' => 'Pantau seluruh transaksi, setujui/tolak pengajuan alat kritis & PJBL, verifikasi foto bukti pengembalian mandiri, dan pinjam cepat via tombol Pinjam Atas Nama Saya.',
+                    'title' => 'Peminjaman, ACC Kritis/Berjangka & Verifikasi',
+                    'desc' => 'Pantau seluruh transaksi, setujui/tolak pengajuan alat kritis & Berjangka, verifikasi foto bukti pengembalian mandiri, dan pinjam cepat via tombol Pinjam Atas Nama Saya.',
                 ],
                 [
                     'num' => '05',
@@ -148,7 +148,7 @@ class AboutApp extends Page
                 [
                     'num' => '01',
                     'title' => 'Loket Pinjam 1 Layar & ACC Kritis',
-                    'desc' => 'Scan beruntun Unit, Kit 1× Scan, & Wadah Massal pakai USB 2D Scanner atau Kamera HP (tanpa siswa login). Berwenang ACC alat kritis/PJBL dan pakai tombol Pinjam Atas Nama Saya.',
+                    'desc' => 'Scan beruntun Unit, Kit 1× Scan, & Wadah Massal pakai USB 2D Scanner atau Kamera HP (tanpa siswa login). Berwenang ACC alat kritis/Berjangka dan pakai tombol Pinjam Atas Nama Saya.',
                 ],
                 [
                     'num' => '02',
@@ -180,7 +180,7 @@ class AboutApp extends Page
                 [
                     'num' => '01',
                     'title' => 'Bantu Layanan Pinjam & Kembali Loket',
-                    'desc' => 'Scan QR Unit, Kit 1× Scan, & Wadah Massal untuk peminjaman reguler siswa/guru serta terima pengembalian di loket. Pengajuan alat kritis/PJBL otomatis diteruskan ke antrean ACC KKK/Toolman.',
+                    'desc' => 'Scan QR Unit, Kit 1× Scan, & Wadah Massal untuk peminjaman reguler siswa/guru serta terima pengembalian di loket. Pengajuan alat kritis/Berjangka otomatis diteruskan ke antrean ACC KKK/Toolman.',
                 ],
                 [
                     'num' => '02',
@@ -202,7 +202,7 @@ class AboutApp extends Page
                 [
                     'num' => '01',
                     'title' => 'Pinjam Alat Mandiri via Kamera HP',
-                    'desc' => 'Buka Peminjaman → Pinjam Alat, arahkan kamera HP ke QR Unit, Kit Custom (1× Scan), atau Wadah Massal. Alat rutin langsung aktif; alat kritis/PJBL menunggu ACC KKK/Toolman.',
+                    'desc' => 'Buka Peminjaman → Pinjam Alat, arahkan kamera HP ke QR Unit, Kit Custom (1× Scan), atau Wadah Massal. Alat rutin langsung aktif; alat kritis/Berjangka menunggu ACC KKK/Toolman.',
                 ],
                 [
                     'num' => '02',
@@ -235,13 +235,13 @@ class AboutApp extends Page
             'admin' => [
                 ['title' => 'Catat Pengadaan di Barang Masuk', 'body' => 'Pastikan Sumber Anggaran sudah ada, lalu buka Barang Masuk untuk mencatat banyak aset & BHP sekaligus dalam 1 batch (lengkapi foto rombongan & harga) agar QR unit otomatis terbuat.'],
                 ['title' => 'Atur Delegasi Toolman & Mode Ketat', 'body' => 'Buka Sistem → Setting (Tata Kelola TJKT) untuk menyalakan Delegasi sementara ke Toolman saat perlu bantuan input barang masuk, serta menyalakan Mode Ketat Barang Baru setelah stok lama selesai didata.'],
-                ['title' => 'Proses Antrean ACC, Verifikasi & Afkir', 'body' => 'Perhatikan angka notifikasi di menu Peminjaman untuk menyetujui/menolak alat kritis & PJBL serta memverifikasi pengembalian; gunakan menu Tiket Kerusakan untuk menyetujui Afkir barang rusak total.'],
+                ['title' => 'Proses Antrean ACC, Verifikasi & Afkir', 'body' => 'Perhatikan angka notifikasi di menu Peminjaman untuk menyetujui/menolak alat kritis & Berjangka serta memverifikasi pengembalian; gunakan menu Tiket Kerusakan untuk menyetujui Afkir barang rusak total.'],
                 ['title' => 'Kelola Akun Pengelola & Peminjam', 'body' => 'Buka Data Master → Akun & Pengguna untuk import massal Siswa/Guru (@smkw9jepara.sch.id), naik kelas massal, dan mengatur peran Toolman maupun Admin Prakerin.'],
                 ['title' => 'Pinjam Alat untuk Keperluan Sendiri', 'body' => 'Buka Peminjaman → Pinjam Alat lalu klik tombol "Pinjam Atas Nama Saya" — tidak perlu akun ganda dan langsung Auto-ACC.'],
             ],
             'staff' => [
                 ['title' => 'Layanan Cepat di Keranjang Pinjam', 'body' => 'Buka Peminjaman → Pinjam Alat, arahkan USB 2D Scanner ke QR Unit / Kit 1× Scan / Wadah Massal, pilih peminjam (atau klik "Pinjam Atas Nama Saya"), lalu klik Konfirmasi & Pinjam.'],
-                ['title' => 'Cek Antrean ACC & Verifikasi Foto', 'body' => 'Buka menu Peminjaman (perhatikan badge angka) untuk menyetujui pengajuan alat kritis/PJBL dan memeriksa foto bukti pengembalian mandiri siswa sebelum klik Verifikasi Kembali.'],
+                ['title' => 'Cek Antrean ACC & Verifikasi Foto', 'body' => 'Buka menu Peminjaman (perhatikan badge angka) untuk menyetujui pengajuan alat kritis/Berjangka dan memeriksa foto bukti pengembalian mandiri siswa sebelum klik Verifikasi Kembali.'],
                 ['title' => 'Cetak Stiker QR Barang Baru', 'body' => 'Gunakan tombol "Cetak QR Belum Dicetak" di Data Unit/QR, Wadah Massal, atau Kit Custom; pilih preset pita Brother PT-P750W (12mm/24mm) atau media kertas A4/F4/A3, lalu klik Cetak & Tandai Sudah Dicetak.'],
                 ['title' => 'Tangani Tiket Servis & Karantina', 'body' => 'Buka Transaksi → Tiket Kerusakan & Servis untuk memproses alat rusak (Mulai Servis → Selesai Baik). Untuk unit rusak parah yang tidak layak diperbaiki, laporkan ke KKK untuk persetujuan Afkir.'],
                 ['title' => 'Kelola Peminjam & Rotasi Prakerin', 'body' => 'Buka Data Master → Akun & Pengguna untuk menambah/import siswa, reset password DDMMYYYY, dan klik "Jadikan Admin Prakerin" / "Kembalikan ke Peminjam" saat pergantian jadwal prakerin.'],
@@ -250,12 +250,12 @@ class AboutApp extends Page
                 ['title' => 'Input Peminjaman Reguler di Loket', 'body' => 'Buka Peminjaman → Pinjam Alat, scan QR barang/kit/wadah dengan USB Scanner atau Kamera HP, pilih nama peminjam dari daftar anggota, lalu konfirmasi.'],
                 ['title' => 'Terima Pengembalian di Loket', 'body' => 'Buka Peminjaman → klik Kembalikan pada transaksi aktif, scan ulang QR barang yang dikembalikan (bisa parsial), cek kondisi fisik, lalu simpan.'],
                 ['title' => 'Bantu Cetak QR & Catat BHP', 'body' => 'Gunakan tombol "Cetak QR Belum Dicetak" untuk menempel stiker barang baru, serta catat setiap pengambilan Bahan Habis Pakai (kabel jumper, RJ45, timah, dll.) pada menu Bahan Habis Pakai.'],
-                ['title' => 'Segera Lapor Jika Ada Alat Rusak / Kritis', 'body' => 'Jika menemukan alat rusak, laporkan melalui menu Tiket Kerusakan atau saat pengembalian. Untuk persetujuan alat kritis/PJBL & verifikasi foto mandiri, serahkan ke Toolman atau KKK.'],
+                ['title' => 'Segera Lapor Jika Ada Alat Rusak / Kritis', 'body' => 'Jika menemukan alat rusak, laporkan melalui menu Tiket Kerusakan atau saat pengembalian. Untuk persetujuan alat kritis/Berjangka & verifikasi foto mandiri, serahkan ke Toolman atau KKK.'],
             ],
             default => [
                 ['title' => 'Login & Ganti Password Awal', 'body' => 'Masuk memakai NIS / NIP Anda (atau email @smkw9jepara.sch.id) dengan password awal tanggal lahir format DDMMYYYY (contoh: 17082008). Saat login pertama, segera ganti password di menu Profil.'],
-                ['title' => 'Pinjam Alat via Keranjang 1 Layar', 'body' => 'Buka Peminjaman → Pinjam Alat → klik "Buka Kamera HP (Scan Beruntun)" lalu arahkan ke QR Unit, Kit 1× Scan, atau Wadah Massal. Pilih jenis Harian atau PJBL (isi estimasi kembali & lokasi proyek), lalu klik Pinjam.'],
-                ['title' => 'Tunggu ACC Khusus Alat Kritis / PJBL', 'body' => 'Alat praktik rutin langsung berstatus Dipinjam. Jika meminjam alat kritis (bertanda ★) atau proyek PJBL, status akan Menunggu ACC — ambil alat di Gudang TJKT setelah disetujui Toolman/KKK.'],
+                ['title' => 'Pinjam Alat via Keranjang 1 Layar', 'body' => 'Buka Peminjaman → Pinjam Alat → klik "Buka Kamera HP (Scan Beruntun)" lalu arahkan ke QR Unit, Kit 1× Scan, atau Wadah Massal. Pilih jenis Harian atau Berjangka (isi estimasi kembali & lokasi pakai), lalu klik Pinjam.'],
+                ['title' => 'Tunggu ACC Khusus Alat Kritis / Berjangka', 'body' => 'Alat praktik rutin langsung berstatus Dipinjam. Jika meminjam alat kritis (bertanda ★) atau pinjaman Berjangka, status akan Menunggu ACC — ambil alat di Gudang TJKT setelah disetujui Toolman/KKK.'],
                 ['title' => 'Kembalikan Wajib Scan QR + Foto Kamera', 'body' => 'Saat mengembalikan (bisa penuh atau parsial), buka Peminjaman → klik Kembalikan → scan ulang QR barang → ambil foto bukti langsung dari kamera HP. Status menjadi Menunggu Verifikasi hingga dicek fisik oleh Toolman/KKK.'],
             ],
         };

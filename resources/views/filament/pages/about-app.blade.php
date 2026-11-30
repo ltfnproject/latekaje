@@ -67,7 +67,7 @@
                                 @endif
                                 <tr>
                                     <td><span class="lk-pill lk-pill-amber">KKK (Ketua Jurusan)</span></td>
-                                    <td>Master inventaris, sumber anggaran &amp; barang masuk (Rp), delegasi ke Toolman, ACC kritis/PJBL, verifikasi kembali, &amp; persetujuan Afkir.</td>
+                                    <td>Master inventaris, sumber anggaran &amp; barang masuk (Rp), delegasi ke Toolman, ACC kritis/Berjangka, verifikasi kembali, &amp; persetujuan Afkir.</td>
                                 </tr>
                                 <tr>
                                     <td><span class="lk-pill lk-pill-info">Toolman (Teknisi)</span></td>
@@ -90,7 +90,7 @@
                     <h3 class="lk-card-title">Batas Wewenang Admin Prakerin</h3>
                     <ul class="lk-about-steps" style="list-style: disc;">
                         <li><strong>Dapat dilakukan:</strong> input pinjam/kembali reguler di loket, mencetak stiker QR baru, mencatat pemakaian BHP, melihat stok per lokasi, dan membuka tiket kerusakan.</li>
-                        <li><strong>Diteruskan ke Toolman / KKK:</strong> persetujuan (ACC) alat kritis &amp; PJBL, verifikasi foto pengembalian mandiri siswa, penghapusan data permanen, Afkir, dan pengelolaan akun.</li>
+                        <li><strong>Diteruskan ke Toolman / KKK:</strong> persetujuan (ACC) alat kritis &amp; Berjangka, verifikasi foto pengembalian mandiri siswa, penghapusan data permanen, Afkir, dan pengelolaan akun.</li>
                         <li><strong>Tanggung jawab akun:</strong> semua tindakan operasional tercatat atas nama akun Anda di Log Operasional — jangan meminjamkan akun kepada orang lain.</li>
                     </ul>
                 </div>

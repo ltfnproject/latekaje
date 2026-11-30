@@ -212,11 +212,11 @@ class ReturnLoan extends Page
 
         if ($this->photo !== null) {
             $this->validate([
-                'photo' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:6144'],
+                'photo' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:20480'],
             ], [
                 'photo.image' => 'File bukti harus berupa gambar.',
                 'photo.mimes' => 'Format foto harus JPG, PNG, atau WebP.',
-                'photo.max' => 'Ukuran foto maksimal 6 MB.',
+                'photo.max' => 'Ukuran foto maksimal 20 MB.',
             ]);
         }
 

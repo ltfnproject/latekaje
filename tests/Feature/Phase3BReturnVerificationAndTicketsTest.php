@@ -160,7 +160,8 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
             // Tahap 2 (Pelunasan via Livewire ReturnLoan page): kembalikan sisa U2 & 3 kabel baik
             $this->get("/admin/loans/{$loan->id}/return")
                 ->assertOk()
-                ->assertSee($u2->nomor_seri_atau_qr);
+                ->assertSee($u2->nomor_seri_atau_qr)
+                ->assertSee('compressImage', false);
 
             Livewire::test(ReturnLoan::class, ['record' => $loan->id])
                 ->call('selectAllRemaining')
@@ -522,6 +523,72 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
             $kkk->delete();
             $toolman->delete();
             $borrower->delete();
+        }
+    }
+
+    public function test_secure_image_service_downscales_oversized_images_and_applies_exif_orientation(): void
+    {
+        // 1. Foto besar 2400x1800 otomatis dikompres & diperkecil ke maks 1600px (1600x1200) JPEG bersih
+        $bigImg = imagecreatetruecolor(2400, 1800);
+        $bg = imagecolorallocate($bigImg, 15, 118, 110);
+        imagefill($bigImg, 0, 0, $bg);
+        ob_start();
+        imagejpeg($bigImg, null, 95);
+        $bigBytes = (string) ob_get_clean();
+        imagedestroy($bigImg);
+
+        $storedBig = null;
+        $storedExif = null;
+
+        try {
+            $storedBig = SecureImageService::sanitizeBytesAndStore($bigBytes, 'local', 'returns');
+            $cleanBytes = (string) Storage::disk('local')->get($storedBig);
+            $info = getimagesizefromstring($cleanBytes);
+
+            $this->assertIsArray($info);
+            $this->assertSame(IMAGETYPE_JPEG, $info[2]);
+            $this->assertSame(1600, $info[0], 'Lebar maks harus dikompres ke 1600px');
+            $this->assertSame(1200, $info[1], 'Tinggi harus proporsional 1200px');
+
+            // 2. Foto JPEG landscape 200x100 dengan EXIF Orientation=6 (90 deg CW) -> otomatis diputar jadi portrait 100x200
+            if (function_exists('exif_read_data')) {
+                $rectImg = imagecreatetruecolor(200, 100);
+                $fill = imagecolorallocate($rectImg, 37, 99, 235);
+                imagefill($rectImg, 0, 0, $fill);
+                ob_start();
+                imagejpeg($rectImg, null, 90);
+                $rectJpeg = (string) ob_get_clean();
+                imagedestroy($rectImg);
+
+                // Bangun segmen APP1 EXIF minimal (Little Endian, 1 IFD entry: tag 0x0112 Orientation = 6)
+                $tiff = "II"
+                    .pack('v', 42)
+                    .pack('V', 8)
+                    .pack('v', 1)
+                    .pack('v', 0x0112)
+                    .pack('v', 3)
+                    .pack('V', 1)
+                    .pack('v', 6).pack('v', 0)
+                    .pack('V', 0);
+                $exifPayload = "Exif\0\0".$tiff;
+                $app1 = "\xFF\xE1".pack('n', strlen($exifPayload) + 2).$exifPayload;
+                $exifJpeg = substr($rectJpeg, 0, 2).$app1.substr($rectJpeg, 2);
+
+                $storedExif = SecureImageService::sanitizeBytesAndStore($exifJpeg, 'local', 'procurements');
+                $rotatedBytes = (string) Storage::disk('local')->get($storedExif);
+                $rotInfo = getimagesizefromstring($rotatedBytes);
+
+                $this->assertIsArray($rotInfo);
+                $this->assertSame(100, $rotInfo[0], 'EXIF Orientation=6 wajib memutar lebar 200->100');
+                $this->assertSame(200, $rotInfo[1], 'EXIF Orientation=6 wajib memutar tinggi 100->200');
+            }
+        } finally {
+            if ($storedBig) {
+                Storage::disk('local')->delete($storedBig);
+            }
+            if ($storedExif) {
+                Storage::disk('local')->delete($storedExif);
+            }
         }
     }
 }

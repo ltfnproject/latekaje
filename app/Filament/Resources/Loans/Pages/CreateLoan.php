@@ -479,7 +479,7 @@ class CreateLoan extends Page
         if ($loan->status === Loan::STATUS_PENDING_APPROVAL) {
             Notification::make()
                 ->title("Pengajuan {$loan->displayCode()} — Menunggu ACC KKK / Toolman")
-                ->body("Transaksi mengandung alat kritis atau pinjaman PJBL ({$loan->items->count()} item). Alat dapat diambil setelah disetujui.")
+                ->body("Transaksi mengandung alat kritis atau pinjaman Berjangka ({$loan->items->count()} item). Alat dapat diambil setelah disetujui.")
                 ->warning()
                 ->persistent()
                 ->send();

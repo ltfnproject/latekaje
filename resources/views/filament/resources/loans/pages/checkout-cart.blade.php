@@ -312,8 +312,8 @@
                         wire:click="$set('loanType', 'long_term')"
                         class="lk-mode-btn {{ $loanType === 'long_term' ? 'is-active' : '' }}"
                     >
-                        <strong>Jangka Panjang (PJBL)</strong>
-                        <span>Proyek / lintas hari (Wajib ACC)</span>
+                        <strong>Berjangka (Jangka Panjang)</strong>
+                        <span>Lintas hari · Operasional / Proyek (Wajib ACC)</span>
                     </button>
                 </div>
 
@@ -329,7 +329,7 @@
                         <input
                             type="text"
                             wire:model="usageLocation"
-                            placeholder="cth: Rack Server 2 / Lab TJKT / Proyek PJBL Web"
+                            placeholder="cth: Kantor TJKT / Lab / Rack Server / Rumah"
                             class="lk-input"
                         />
                     </div>
@@ -340,7 +340,7 @@
                     <input
                         type="text"
                         wire:model="purpose"
-                        placeholder="cth: Praktik Routing OSPF XI TJKT 1"
+                        placeholder="cth: Operasional KKK / Praktik OSPF / Proyek LKS"
                         class="lk-input"
                     />
                 </div>
@@ -349,13 +349,13 @@
                 @if ($this->cartNeedsApproval)
                     @if ($this->canAutoApprove)
                         <div class="lk-alert lk-alert-info">
-                            <strong>★ Alat Kritis / PJBL — Auto-ACC oleh Anda.</strong><br>
+                            <strong>★ Alat Kritis / Berjangka — Auto-ACC oleh Anda.</strong><br>
                             Sebagai KKK / Toolman, transaksi langsung berstatus <em>Dipinjam (Aktif)</em>.
                         </div>
                     @else
                         <div class="lk-alert lk-alert-warning">
                             <strong>★ Memerlukan ACC KKK / Toolman.</strong><br>
-                            Keranjang memuat alat kritis atau pinjaman PJBL. Pengajuan akan masuk antrean persetujuan sebelum barang keluar.
+                            Keranjang memuat alat kritis atau pinjaman Berjangka. Pengajuan akan masuk antrean persetujuan sebelum barang keluar.
                         </div>
                     @endif
                 @else

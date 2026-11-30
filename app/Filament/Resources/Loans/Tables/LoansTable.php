@@ -99,7 +99,7 @@ class LoansTable
                     ->label(__('loans.col_status'))
                     ->badge()
                     ->state(fn (Loan $record): string => $record->isOverdue()
-                        ? 'Terlambat (PJBL)'
+                        ? 'Terlambat (Berjangka)'
                         : $record->statusLabel())
                     ->color(fn (Loan $record): string => $record->statusColor())
                     ->description(function (Loan $record): ?string {
@@ -140,7 +140,7 @@ class LoansTable
                     ->label(__('loans.filter_status'))
                     ->options([
                         'aktif_acc_verifikasi' => 'Aktif, Menunggu ACC & Verifikasi',
-                        Loan::STATUS_PENDING_APPROVAL => 'Menunggu ACC (Kritis / PJBL)',
+                        Loan::STATUS_PENDING_APPROVAL => 'Menunggu ACC (Kritis / Berjangka)',
                         Loan::STATUS_PENDING_VERIFICATION => 'Menunggu Verifikasi Kembali',
                         Loan::STATUS_ACTIVE => __('loans.filter_borrowed'),
                         Loan::STATUS_RETURNED => __('loans.filter_returned'),

@@ -241,13 +241,13 @@ class LoanService
         if ($loanType === Loan::TYPE_LONG_TERM) {
             if (! $dueAt || $dueAt->lessThanOrEqualTo(now())) {
                 throw ValidationException::withMessages([
-                    'due_at' => 'Peminjaman Jangka Panjang (PJBL) wajib mengisi estimasi tanggal kembali di masa depan.',
+                    'due_at' => 'Peminjaman Berjangka wajib mengisi estimasi tanggal kembali di masa depan.',
                 ]);
             }
 
             if ($usageLocation === '') {
                 throw ValidationException::withMessages([
-                    'usage_location' => 'Peminjaman Jangka Panjang (PJBL) wajib mengisi lokasi pemakaian sementara.',
+                    'usage_location' => 'Peminjaman Berjangka wajib mengisi lokasi pemakaian sementara.',
                 ]);
             }
         }

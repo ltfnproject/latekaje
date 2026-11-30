@@ -255,29 +255,128 @@
                         @endif
                     </p>
 
-                    <div class="lk-field">
+                    <div
+                        class="lk-field"
+                        x-data="{
+                            compressing: false,
+                            uploading: false,
+                            compressInfo: '',
+                            compressError: '',
+                            async handlePhotoSelect(event) {
+                                const file = event.target?.files?.[0];
+                                if (!file) return;
+                                this.compressError = '';
+                                this.compressInfo = '';
+                                if (file.size > 20 * 1024 * 1024) {
+                                    this.compressError = 'Ukuran foto mentah melebihi 20 MB.';
+                                    event.target.value = '';
+                                    return;
+                                }
+                                this.compressing = true;
+                                let uploadFile = file;
+                                try {
+                                    uploadFile = await this.compressImage(file, 1600, 0.80);
+                                    const origKb = Math.max(1, Math.round(file.size / 1024));
+                                    const newKb = Math.max(1, Math.round(uploadFile.size / 1024));
+                                    const fmt = (kb) => kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB';
+                                    this.compressInfo = 'Foto otomatis dikompres: ' + fmt(origKb) + ' → ' + fmt(newKb);
+                                } catch (e) {
+                                    uploadFile = file;
+                                } finally {
+                                    this.compressing = false;
+                                }
+                                this.uploading = true;
+                                $wire.upload(
+                                    'photo',
+                                    uploadFile,
+                                    () => { this.uploading = false; },
+                                    () => {
+                                        this.uploading = false;
+                                        this.compressError = 'Gagal mengunggah foto bukti. Coba ambil ulang.';
+                                    }
+                                );
+                            },
+                            compressImage(file, maxDim, quality) {
+                                return new Promise((resolve, reject) => {
+                                    if (!file.type || !file.type.startsWith('image/')) {
+                                        resolve(file);
+                                        return;
+                                    }
+                                    const renderCanvas = (imgSource, width, height, cleanup) => {
+                                        try {
+                                            const scale = Math.min(1, maxDim / Math.max(width, height));
+                                            const targetW = Math.max(1, Math.round(width * scale));
+                                            const targetH = Math.max(1, Math.round(height * scale));
+                                            const canvas = document.createElement('canvas');
+                                            canvas.width = targetW;
+                                            canvas.height = targetH;
+                                            const ctx = canvas.getContext('2d');
+                                            if (!ctx) { cleanup(); resolve(file); return; }
+                                            ctx.fillStyle = '#ffffff';
+                                            ctx.fillRect(0, 0, targetW, targetH);
+                                            ctx.drawImage(imgSource, 0, 0, targetW, targetH);
+                                            cleanup();
+                                            canvas.toBlob((blob) => {
+                                                if (!blob) { resolve(file); return; }
+                                                const baseName = (file.name || 'bukti').replace(/\.[^/.]+$/, '');
+                                                resolve(new File([blob], baseName + '.jpg', { type: 'image/jpeg', lastModified: Date.now() }));
+                                            }, 'image/jpeg', quality);
+                                        } catch (err) {
+                                            cleanup();
+                                            reject(err);
+                                        }
+                                    };
+                                    if (typeof createImageBitmap === 'function') {
+                                        createImageBitmap(file)
+                                            .then((bitmap) => renderCanvas(bitmap, bitmap.width, bitmap.height, () => bitmap.close && bitmap.close()))
+                                            .catch(() => {
+                                                const url = URL.createObjectURL(file);
+                                                const img = new Image();
+                                                img.onload = () => renderCanvas(img, img.naturalWidth || img.width, img.naturalHeight || img.height, () => URL.revokeObjectURL(url));
+                                                img.onerror = (err) => { URL.revokeObjectURL(url); reject(err); };
+                                                img.src = url;
+                                            });
+                                    } else {
+                                        const url = URL.createObjectURL(file);
+                                        const img = new Image();
+                                        img.onload = () => renderCanvas(img, img.naturalWidth || img.width, img.naturalHeight || img.height, () => URL.revokeObjectURL(url));
+                                        img.onerror = (err) => { URL.revokeObjectURL(url); reject(err); };
+                                        img.src = url;
+                                    }
+                                });
+                            }
+                        }"
+                    >
                         <label
                             class="lk-camera-upload-box"
                             @click="window.latekajeStopAllScanners && window.latekajeStopAllScanners()"
                         >
                             <input
                                 type="file"
-                                wire:model="photo"
                                 accept="image/*"
                                 capture="environment"
+                                @change="handlePhotoSelect($event)"
                                 style="display: none;"
                             />
                             <span class="lk-btn lk-btn-primary" style="display:inline-flex;">
                                 📸 {{ $photo ? 'Ambil Ulang Foto Kamera' : 'Buka Kamera / Ambil Foto Bukti' }}
                             </span>
                             <span class="lk-hint" style="display:block;margin-top:6px;">
-                                Format JPG/PNG/WebP maks 6 MB · Disimpan di penyimpanan privat terenkripsi akses.
+                                Foto kamera HP (maks 20 MB) otomatis dikompres ringan sebelum diunggah · Disimpan privat.
                             </span>
                         </label>
 
-                        <div wire:loading wire:target="photo" class="lk-alert lk-alert-info">
+                        <div x-show="compressing" x-cloak class="lk-alert lk-alert-info">
+                            Mengompres foto di perangkat agar unggahan lebih cepat…
+                        </div>
+
+                        <div x-show="uploading" x-cloak class="lk-alert lk-alert-info">
                             Mengunggah & memproses foto bukti…
                         </div>
+
+                        <div x-show="compressInfo && !compressing && !uploading" x-cloak class="lk-alert lk-alert-success" x-text="compressInfo"></div>
+
+                        <div x-show="compressError" x-cloak class="lk-alert lk-alert-danger" x-text="compressError"></div>
 
                         @error('photo')
                             <div class="lk-alert lk-alert-danger">{{ $message }}</div>

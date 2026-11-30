@@ -337,7 +337,7 @@ class LoanForm
                         ->required(),
 
                     DateTimePicker::make('due_at')
-                        ->label('Estimasi Kembali (PJBL)')
+                        ->label('Estimasi Kembali (Berjangka)')
                         ->seconds(false),
 
                     TextInput::make('usage_location')
@@ -345,7 +345,7 @@ class LoanForm
                         ->maxLength(150),
 
                     TextInput::make('purpose')
-                        ->label('Keperluan / Proyek')
+                        ->label('Keperluan / Kegiatan')
                         ->maxLength(255),
                 ]),
         ]);

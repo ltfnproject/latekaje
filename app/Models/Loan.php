@@ -49,7 +49,7 @@ class Loan extends Model
     {
         return [
             self::TYPE_DAILY => 'Harian (Praktik)',
-            self::TYPE_LONG_TERM => 'Jangka Panjang (PJBL)',
+            self::TYPE_LONG_TERM => 'Berjangka (Jangka Panjang)',
         ];
     }
 
@@ -190,7 +190,7 @@ class Loan extends Model
 
     public function loanTypeLabel(): string
     {
-        return $this->isLongTerm() ? 'PJBL' : 'Harian';
+        return $this->isLongTerm() ? 'Berjangka' : 'Harian';
     }
 
     public function itemsSummary(): string

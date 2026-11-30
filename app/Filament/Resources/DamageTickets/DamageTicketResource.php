@@ -135,11 +135,17 @@ class DamageTicketResource extends Resource
             FileUpload::make('photo_path')
                 ->label('Foto Bukti Kerusakan (opsional)')
                 ->image()
+                ->imageResizeMode('contain')
+                ->imageResizeTargetWidth('1600')
+                ->imageResizeTargetHeight('1600')
+                ->imageResizeUpscale(false)
+                ->orientImagesFromExif(true)
                 ->disk('local')
                 ->directory('damage-tickets/raw')
                 ->visibility('private')
                 ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                ->maxSize(4096)
+                ->maxSize(20480)
+                ->helperText('Maks 20 MB — otomatis dikompres di perangkat sebelum unggah & disimpan privat.')
                 ->columnSpanFull(),
 
             Textarea::make('diagnosis')

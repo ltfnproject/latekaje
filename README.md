@@ -19,7 +19,7 @@ Dibangun dengan **Laravel 13 + Filament 5 + Livewire 4**, **MySQL 8.0 / 8.4 LTS*
 > - ✅ **Fase 1 & 1.5** — Pengamanan 8 lapis, Tata Kelola 5 Role TJKT, Audit Log *immutable*, Dark/Light Mode, Deploy VPS Docker.
 > - ✅ **Fase 2** — 3 Klasifikasi Barang (Satuan, Wadah Massal, BHP), 9 Kategori TJKT + Auto-Code, Barang Masuk / Pengadaan + Foto Privat + Rollback Atomik, Status `Terpasang Tetap` / `Komponen Induk` / `Afkir`, Delegasi KKK → Toolman.
 > - ✅ **Fase 2.5** — Katalog Master 155+ TJKT (`TjktCatalogSeeder`), Cetak QR 5 Preset Monokrom `#000000` (`INVENTARIS TJKT`), Pelacakan Status Cetak, & **Export Native Brother P-touch Editor 6 (`.lbxs` database tertanam siap Auto-Cut PT-P750W)**.
-> - ✅ **Fase 3A & 3B** — Kit Custom 1× Scan, Keranjang Pinjam 1 Layar (tanpa PIN 6 digit), Mode Harian vs PJBL, ACC Selektif Alat Kritis, Pengembalian Parsial Wajib Foto Kamera + Antrean Verifikasi, & Tiket Kerusakan/Servis (`SRVS-YYYY-####`).
+> - ✅ **Fase 3A & 3B** — Kit Custom 1× Scan, Keranjang Pinjam 1 Layar (tanpa PIN 6 digit), Mode Harian vs Berjangka, ACC Selektif Alat Kritis, Pengembalian Parsial Wajib Foto Kamera + Antrean Verifikasi, & Tiket Kerusakan/Servis (`SRVS-YYYY-####`).
 > - ✅ **UX & Tata Kelola Terbaru** — 1 Menu Tunggal `Akun & Pengguna` (`@smkw9jepara.sch.id`), Rotasi 1-Klik Siswa ↔ Admin Prakerin oleh Toolman, Menu `Cek Alat (Scan QR)`, & **Dashboard Peminjam Mobile-First**.
 > - ⏳ **Fase 4** — Rekap Global Nilai Aset (`Rp`) per Sumber Anggaran / Kategori / Ruangan (KIR) & Export Laporan PDF/Excel KKK.
 > - ⏳ **Fase 5** — Hardening VPS & Otomasi CI/CD Rilis.
@@ -59,8 +59,8 @@ LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pen
    Scan beruntun: Unit Satuan + Kit Custom (1× Scan) + Wadah Massal (qty)
      • Di HP/Tablet (HTTPS): kamera belakang otomatis menyala tanpa memunculkan keyboard virtual.
      • Di PC/Laptop: kamera default mati & input otomatis fokus untuk USB 2D QR Scanner (Enter → Beep → Refocus).
-     • Pilih jenis pinjam: Harian atau Jangka Panjang / PJBL (wajib estimasi kembali & lokasi pakai).
-     • Peminjam Mandiri: alat rutin langsung Aktif; alat/kit kritis & PJBL masuk antrean "Menunggu ACC" KKK/Toolman.
+     • Pilih jenis pinjam: Harian atau Berjangka (Jangka Panjang — wajib estimasi kembali & lokasi pakai).
+     • Peminjam Mandiri: alat rutin langsung Aktif; alat/kit kritis & Berjangka masuk antrean "Menunggu ACC" KKK/Toolman.
      • Petugas (KKK/Toolman): tersedia tombol "Pinjam Atas Nama Saya" & Auto-ACC di loket Gudang TJKT.
 
 3. KEMBALI ALAT (PENUH / PARSIAL + BUKTI FOTO + VERIFIKASI)
@@ -89,7 +89,7 @@ LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pen
 ## 2. Fitur per Modul
 
 ### Dashboard Petugas & Dashboard Peminjam (Mobile-First)
-- **Dashboard Petugas (`Super Admin`, `KKK`, `Toolman`, `Admin Prakerin`)**: ringkasan total unit, siap pakai, dipinjam, terpasang tetap, karantina, alert **Stok Bahan Habis Pakai Menipis**, grafik Kondisi & Lokasi, grafik tren 6 bulan, tabel Pinjaman Aktif, Unit Perlu Perhatian, serta tabel **Belum Kembali** (format durasi progresif `Bulan Hari Jam Menit`, memisahkan pinjaman PJBL yang belum jatuh tempo, + tombol Kirim Rekap WA).
+- **Dashboard Petugas (`Super Admin`, `KKK`, `Toolman`, `Admin Prakerin`)**: ringkasan total unit, siap pakai, dipinjam, terpasang tetap, karantina, alert **Stok Bahan Habis Pakai Menipis**, grafik Kondisi & Lokasi, grafik tren 6 bulan, tabel Pinjaman Aktif, Unit Perlu Perhatian, serta tabel **Belum Kembali** (format durasi progresif `Bulan Hari Jam Menit`, memisahkan pinjaman Berjangka yang belum jatuh tempo, + tombol Kirim Rekap WA).
 - **Dashboard Peminjam (`role = users`)**: antarmuka *mobile-first* dengan privasi ketat (`BorrowerWelcomeWidget`: sapaan personal, badge identitas, 3 tombol cepat `Pinjam Alat`/`Cek Alat`/`Semua Riwayat`, pengingat keterlambatan/verifikasi, & 3 statistik pribadi; `BorrowerActiveLoansWidget`: tanggungan & pengajuan miliknya + tombol 1-klik `Kembalikan`; `BorrowerCatalogAvailabilityWidget`: pencarian cepat ketersediaan alat praktik operasional TJKT tanpa harga `Rp`, tanpa nama peminjam lain, & tanpa unit terpasang permanen/Afkir).
 
 ### Inventaris 3 Klasifikasi, 9 Kategori TJKT, & Katalog Master
@@ -102,27 +102,27 @@ LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pen
 
 ### Barang Masuk (Pengadaan) & Sumber Anggaran
 - **Sumber Anggaran (`funding_sources`)**: relasi 1-to-Many ke transaksi pengadaan (`BOS`, `BANPEM`, `Kas TJKT`, `Komite`, `CSR`, dll.) dengan agregasi otomatis total unit & estimasi nilai (`Rp`, khusus KKK/Super Admin).
-- **Barang Masuk (`procurements`)**: 2 tipe batch (**Pengadaan / Barang Baru** & **Inventaris Lama / Saldo Awal**), 1 form Repeater untuk mencatat banyak **Aset (satuan/massal) sekaligus Bahan Habis Pakai (BHP)** + tombol inline `+ Buat Aset Baru`, upload **1–10 foto fisik rombongan** (disanitasi via `SecureImageService` ke disk privat `/files/procurements/{id}/photos/{index}`), **halaman Detail Batch** lengkap dengan tab Daftar Unit & Rincian BHP, **tombol 1-klik `Cetak QR Batch Ini`**, **Edit Cerdas Atomik khusus KKK & Super Admin** (memperbarui harga, rak, SN pabrik, & tambah/kurang qty langsung tanpa mengubah QR lama, dengan guard anti-hapus unit dipinjam/Kit/BHP terpakai), serta **Reset / Pembatalan Batch Atomik** tanpa meninggalkan data yatim.
+- **Barang Masuk (`procurements`)**: 2 tipe batch (**Pengadaan / Barang Baru** & **Inventaris Lama / Saldo Awal**), 1 form Repeater untuk mencatat banyak **Aset (satuan/massal) sekaligus Bahan Habis Pakai (BHP)** + tombol inline `+ Buat Aset Baru`, upload **1–10 foto fisik rombongan** (auto-compress 2 lapis di browser hingga maks 20 MB mentah → `≤1600px` JPEG & disanitasi via `SecureImageService` ke disk privat `/files/procurements/{id}/photos/{index}`), **halaman Detail Batch** lengkap dengan tab Daftar Unit & Rincian BHP, **tombol 1-klik `Cetak QR Batch Ini`**, **Edit Cerdas Atomik khusus KKK & Super Admin** (memperbarui harga, rak, SN pabrik, & tambah/kurang qty langsung tanpa mengubah QR lama, dengan guard anti-hapus unit dipinjam/Kit/BHP terpakai), serta **Reset / Pembatalan Batch Atomik** tanpa meninggalkan data yatim.
 
 ### Cetak QR 5 Preset Monokrom & Native Brother P-touch Editor 6 (`.lbxs`)
 Halaman `/print-qr` (dilindungi Gate `print:AssetItem`) mendukung filter `Belum Dicetak`, `Semua Unit`, `Batch Barang Masuk`, `Wadah Massal` (`type=bulk`), & `Kit Custom` (`type=kit`), lengkap dengan checkbox opsional **`Tampilkan Lokasi di Stiker`** (default mati untuk unit satuan agar tetap valid saat berpindah ruangan; default aktif untuk wadah massal & kit) serta tombol **`Cetak & Tandai Sudah Dicetak`**:
 
 | Preset | Ukuran | Media Target | Kegunaan Utama |
 |---|---|---|---|
-| **XXS · Micro** (`micro_12x12`) | `12 × 12 mm` | Pita TZe 12mm Putih *(1 stiker kotak tunggal di tengah pita min-cut `25mm`, tidak ganda)* | Sensor mini (DHT11/22, modul kecil) |
+| **XXS · Micro** (`micro_12x12`) | `12 × 12 mm` | Pita TZe 12mm Putih *(pita hemat `14mm`, 1 stiker kotak tunggal, tidak ganda)* | Sensor mini (DHT11/22, modul kecil) |
 | **XS · Mini** (`mini_12`) | `40 × 12 mm` | Pita TZe 12mm Putih | ESP8266/ESP32, relay, breadboard, adaptor kecil |
 | **CF · Cable Flag** (`flag_12`) | `72 × 12 mm` | Pita TZe 12mm Kuning | Bendera lipat dua sisi (sayap kanan cermin + garis lipat putus-putus) untuk kabel |
 | **M · Sedang** (`medium_24`) | `55 × 24 mm` | Pita TZe 24mm Putih / Kuning *(Alat Kritis / Kit)* | MikroTik, Switch, AP, Splicer, OTDR, Tools, Box Kit |
 | **L/XL · Detail** (`detail_a4`) | Kartu Detail | Kertas Stiker / HVS A4, F4/Folio, A3 *(+ Offset Slot Kosong)* | PC, Monitor, Rack, proyektor, atau cetak hemat lembar |
 
-- **Export Native Brother P-touch Editor 6 (`.lbxs`)**: 1 klik langsung menghasilkan file Label Set resmi (ZIP datar UTF-8 tanpa BOM berisi `config.json`, `Database.csv` kolom posisional `F1..F5`, & template `.lbx` terhubung otomatis ke database) untuk printer **Brother PT-P750W** siap **Auto-Cut**. Seluruh 4 preset thermal diselaraskan penuh dengan preview web (panjang pita tepat `40mm`/`72mm`/`55mm`, QR proporsional besar, bobot huruf identik, & `Micro 12×12mm` tunggal anti-ganda).
+- **Export Native Brother P-touch Editor 6 (`.lbxs`)**: 1 klik langsung menghasilkan file Label Set resmi (ZIP datar UTF-8 tanpa BOM berisi `config.json`, `Database.csv` kolom posisional `F1..F5`, & template `.lbx` terhubung otomatis ke database) untuk printer **Brother PT-P750W** siap **Auto-Cut**. Seluruh 4 preset thermal diselaraskan penuh dengan preview web (panjang pita tepat `14mm`/`40mm`/`72mm`/`55mm`, QR proporsional besar pada grid 180-DPI, bobot huruf identik, & `Micro 12×12mm` tunggal anti-ganda).
 - **Excel Cadangan (`.xlsx`)**: tersedia sebagai cadangan *Database Connect* manual dengan proteksi anti *CSV/Excel Formula Injection*.
 
 ### Kit Custom 1× Scan, Peminjaman, Pengembalian Parsial & Tiket Servis
 - **Master Kit Custom (`kits`)**: 1 box ber-QR (`TJKT-KIT-####`) berisi kumpulan unit fisik + opsional kabel massal, mutasi anggota terlacak di Audit Log.
-- **Keranjang Pinjam 1 Layar (`CreateLoan`)**: gaya kasir (`scan → scan → Pinjam`), mendukung campuran **Unit Satuan + Kit + Wadah Massal**, mode **Harian vs PJBL**, dan **ACC Selektif** (`Menunggu ACC` → tombol `Setujui (ACC)` / `Tolak` oleh KKK/Toolman).
-- **Pengembalian Interaktif (`ReturnLoan`)**: penuh/parsial per unit & qty wadah massal, scan ulang QR, foto kamera langsung privat (`/files/loan-returns/{id}/photo`), serta **Antrean Verifikasi KKK/Toolman** ber-badge notifikasi.
-- **Tiket Kerusakan & Riwayat Servis (`damage_tickets`, `SRVS-YYYY-####`)**: bisa dibuat dari aksi cepat Data Unit maupun langsung saat verifikasi pengembalian; otomatis mengkarantina unit ke Gudang TJKT, foto bukti privat (`/files/damage-tickets/{id}/photo`), alur `Dilaporkan → Proses Servis → Selesai (Kembali Baik)` atau `Setujui Afkir` (khusus KKK/Super Admin), serta biaya servis (`Rp`) privat bagi KKK/Super Admin.
+- **Keranjang Pinjam 1 Layar (`CreateLoan`)**: gaya kasir (`scan → scan → Pinjam`), mendukung campuran **Unit Satuan + Kit + Wadah Massal**, mode **Harian vs Berjangka (Jangka Panjang)**, dan **ACC Selektif** (`Menunggu ACC` → tombol `Setujui (ACC)` / `Tolak` oleh KKK/Toolman).
+- **Pengembalian Interaktif (`ReturnLoan`)**: penuh/parsial per unit & qty wadah massal, scan ulang QR, foto kamera langsung auto-compress di browser & tersimpan privat (`/files/loan-returns/{id}/photo`), serta **Antrean Verifikasi KKK/Toolman** ber-badge notifikasi.
+- **Tiket Kerusakan & Riwayat Servis (`damage_tickets`, `SRVS-YYYY-####`)**: bisa dibuat dari aksi cepat Data Unit maupun langsung saat verifikasi pengembalian; otomatis mengkarantina unit ke Gudang TJKT, foto bukti auto-compress & privat (`/files/damage-tickets/{id}/photo`), alur `Dilaporkan → Proses Servis → Selesai (Kembali Baik)` atau `Setujui Afkir` (khusus KKK/Super Admin), serta biaya servis (`Rp`) privat bagi KKK/Super Admin.
 
 ### Akun & Pengguna (1 Pintu) & Cek Alat (Scan QR)
 - **1 Menu Tunggal `Akun & Pengguna` (`UserResource`)**: menyatukan manajemen akun & profil peminjam (tabel `members` disinkronkan otomatis di balik layar), memakai domain resmi **`<nis_atau_nip>@smkw9jepara.sch.id`**, tab peran (`Semua`, `Pengelola / Prakerin`, `Guru & Karyawan`, `Siswa`), Import CSV + Template CSV, Reset Password Awal (`DDMMYYYY`), Ubah Grup/Naik Kelas Massal, dan **tombol 1-klik `Jadikan Admin Prakerin` / `Kembalikan ke Peminjam`** oleh Toolman tanpa memutus tautan kelas maupun riwayat pinjaman.
@@ -149,11 +149,11 @@ Halaman `/print-qr` (dilindungi Gate `print:AssetItem`) mendukung filter `Belum 
 | Unit Fisik, Kit Custom, Wadah Massal, BHP | ✅ | ✅ | Tambah/Ubah *(tanpa hapus permanen)* | Operasional terbatas | ❌ |
 | Cetak QR (`/print-qr`) & Export `.lbxs`/`.xlsx` | ✅ | ✅ | ✅ | ✅ | ❌ (`403`) |
 | Pinjam & Kembali Alat | ✅ *(+ Tutup Paksa)* | ✅ | ✅ | ✅ *(reguler)* | 🔒 Mandiri (wajib foto kembali) |
-| ACC Alat Kritis / PJBL & Verifikasi Kembali | ✅ | ✅ | ✅ | ❌ (`403`) | ❌ |
+| ACC Alat Kritis / Berjangka & Verifikasi Kembali | ✅ | ✅ | ✅ | ❌ (`403`) | ❌ |
 | Tiket Kerusakan / Servis & Persetujuan Afkir | ✅ *(+ Afkir & Biaya)* | ✅ *(+ Afkir & Biaya)* | Kelola servis *(tanpa Afkir/Biaya)* | Lapor saja | ❌ |
 
 **Lapisan Pengamanan Utama:**
-- Seluruh foto sensitif (`returns`, `procurements`, `damage-tickets`) disanitasi & di-reencode ke JPEG bersih lewat `SecureImageService` (membuang EXIF/polyglot, maks 1600px) ke disk privat `storage/app/private/` dan disajikan lewat `PrivateFileController` dengan cek policy + header `Cache-Control: private, no-store` & `X-Content-Type-Options: nosniff`.
+- Seluruh foto sensitif (`returns`, `procurements`, `damage-tickets`) dikompres otomatis 2 lapis (di browser pemakai hingga maks 20 MB mentah → `≤1600px` JPEG, lalu disanitasi ulang + auto-orientasi EXIF & re-encode JPEG bersih lewat `SecureImageService` untuk membuang EXIF/polyglot) ke disk privat `storage/app/private/` dan disajikan lewat `PrivateFileController` dengan cek policy + header `Cache-Control: private, no-store` & `X-Content-Type-Options: nosniff`.
 - `html5-qrcode@2.3.8` di-bundle lokal di `public/js/vendor/html5-qrcode.min.js` (0 dependensi CDN luar).
 - Global `SecurityHeaders`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(self), microphone=(), geolocation=()`, dan HSTS saat HTTPS.
 - `TRUSTED_PROXIES` dibatasi via `.env` (bukan wildcard `*`) + anti-SSRF `SafeUrl` pada GOWA/Webhook.
@@ -324,7 +324,7 @@ Entitas utama LATEKAJE v4:
 | Cetak stiker QR ke Brother PT-P750W | Buka **Data Unit/QR → Cetak QR Belum Dicetak** (atau dari batch Barang Masuk) → pilih preset pita (`XXS`/`XS`/`CF`/`M`) → klik **`P-touch 6 (.lbxs)`** → buka file `.lbxs` di Brother P-touch Editor 6 → **Print (All Records)** |
 | Cetak stiker QR di kertas A4/F4/A3 | Di `/print-qr`, pilih media **Kertas A4 / F4 / A3**, atur **Offset Slot** jika memakai sisa lembar stiker, lalu klik **Cetak & Tandai Sudah Dicetak** |
 | Buat paket alat praktikum 1× scan | **Kit Custom → Tambah Kit** → tambahkan anggota Unit Satuan / Wadah Massal → cetak stiker QR box kit |
-| Pinjam alat (loket Toolman / mandiri) | **Peminjaman → Pinjam Alat** → scan beruntun QR Unit / Kit / Wadah Massal pakai USB Scanner atau Kamera HP → pilih jenis (`Harian`/`PJBL`) → **Simpan** |
+| Pinjam alat (loket Toolman / mandiri) | **Peminjaman → Pinjam Alat** → scan beruntun QR Unit / Kit / Wadah Massal pakai USB Scanner atau Kamera HP → pilih jenis (`Harian`/`Berjangka`) → **Simpan** |
 | Pengembalian & verifikasi foto | **Peminjaman → Kembalikan** → scan ulang item (penuh/parsial) + ambil foto kamera langsung → KKK/Toolman buka antrean **Menunggu Verifikasi** → cek foto → **Verifikasi Kembali** / **Tolak** |
 | Lapor & pantau perbaikan alat rusak | Klik **Lapor Rusak** di Data Unit (atau langsung saat verifikasi kembali) → pantau di menu **Tiket Kerusakan / Servis** hingga selesai servis atau **Setujui Afkir** (KKK) |
 | Tambah siswa/guru massal & rotasi Prakerin | **Akun & Pengguna → Template CSV / Import CSV** (password awal `DDMMYYYY`, email `@smkw9jepara.sch.id`); Toolman/KKK dapat klik **`Jadikan Admin Prakerin`** / **`Kembalikan ke Peminjam`** pada baris siswa |
@@ -362,7 +362,7 @@ Cakupan pengujian terverifikasi (**47 passed, 1 skipped — 3.089 assertions**):
 - `AccountMemberUnificationTest` & `UnifiedAccountManagementTest`: sinkronisasi 2 arah `users` ⇄ `members`, domain `@smkw9jepara.sch.id`, isolasi RBAC Toolman/KKK, rotasi 1-klik Siswa ↔ Admin Prakerin, `Cek Alat (Scan QR)`, serta **Dashboard Peminjam Mobile-First**.
 - `Phase2InventoryTest`: 9 kategori TJKT + auto-code, delegasi KKK → Toolman, mode ketat barang baru, barang masuk Aset + BHP + foto privat + rollback atomik, barang terpasang tetap & komponen induk, afkir, wadah massal, bahan habis pakai, dan visibilitas audit log per role.
 - `Phase25PrintAndCatalogTest`: 5 preset monokrom `/print-qr`, filter `show_location`, pelacakan status cetak, Export `.csv`/`.xlsx`/`.lbx`/`.zip`, serta validasi ketat **`.lbxs` Brother P-touch Editor 6** (ZIP 3 entri UTF-8 tanpa BOM, `Database.csv` `F1..F5`, `charLen`, batas cetak pita `12mm`/`24mm`, dan desain 3/4 baris selaras preview web).
-- `Phase3ACheckoutAndKitTest` & `Phase3BReturnVerificationAndTicketsTest`: Kit Custom 1× Scan, Keranjang Checkout 1 Layar tanpa PIN, mode Harian vs PJBL, ACC selektif, pengembalian parsial/penuh wajib foto kamera, antrean verifikasi KKK/Toolman, dan Tiket Kerusakan/Servis.
+- `Phase3ACheckoutAndKitTest` & `Phase3BReturnVerificationAndTicketsTest`: Kit Custom 1× Scan, Keranjang Checkout 1 Layar tanpa PIN, mode Harian vs Berjangka, ACC selektif, pengembalian parsial/penuh wajib foto kamera (auto-compress 2 lapis + auto-orient EXIF), antrean verifikasi KKK/Toolman, dan Tiket Kerusakan/Servis.
 - `ThemeModeTest`, `LoanDurationFormatTest`, & uji fungsional/smoke (`AdminSmokeTest`, `AccountSecurityTest`, `CodeLoginTest`, `KioskTest`, `LoginRedirectTest`, `MemberLoanVisibilityTest`, `WsListenerTest`).
 
 ---

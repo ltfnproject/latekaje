@@ -70,6 +70,10 @@ class SecureImageService
             ]);
         }
 
+        if (($info[2] ?? null) === IMAGETYPE_JPEG) {
+            $src = self::applyExifOrientation($src, $rawBytes);
+        }
+
         $srcWidth = imagesx($src);
         $srcHeight = imagesy($src);
 
@@ -101,5 +105,51 @@ class SecureImageService
         Storage::disk($disk)->put($cleanPath, $cleanBytes);
 
         return $cleanPath;
+    }
+
+    /**
+     * Putar gambar JPEG otomatis sesuai tag EXIF Orientation agar foto potret HP tidak miring.
+     */
+    private static function applyExifOrientation(\GdImage $src, string $rawBytes): \GdImage
+    {
+        if (! function_exists('exif_read_data')) {
+            return $src;
+        }
+
+        $stream = @fopen('php://memory', 'r+b');
+        if ($stream === false) {
+            return $src;
+        }
+
+        try {
+            fwrite($stream, $rawBytes);
+            rewind($stream);
+            $exif = @exif_read_data($stream);
+            $orientation = is_array($exif) ? (int) ($exif['Orientation'] ?? 1) : 1;
+        } catch (\Throwable) {
+            return $src;
+        } finally {
+            fclose($stream);
+        }
+
+        $angle = match ($orientation) {
+            3 => 180,
+            6 => -90,
+            8 => 90,
+            default => 0,
+        };
+
+        if ($angle === 0) {
+            return $src;
+        }
+
+        $rotated = @imagerotate($src, $angle, 0);
+        if ($rotated === false) {
+            return $src;
+        }
+
+        imagedestroy($src);
+
+        return $rotated;
     }
 }

@@ -457,9 +457,14 @@ class Phase3ACheckoutAndKitTest extends TestCase
 
             $this->assertSame(Loan::STATUS_ACTIVE, $pjblActive->status);
             $this->assertSame($toolman->id, $pjblActive->approved_by);
+            $this->assertSame('Berjangka', $pjblActive->loanTypeLabel());
+            $this->assertSame('Harian', $critLoan->loanTypeLabel());
+            $this->assertSame('Berjangka (Jangka Panjang)', Loan::loanTypeOptions()[Loan::TYPE_LONG_TERM]);
+            $this->assertStringNotContainsString('PJBL', $pjblActive->loanTypeLabel());
+            $this->assertStringNotContainsString('PJBL', Loan::loanTypeOptions()[Loan::TYPE_LONG_TERM]);
 
             $recapIds = collect(RecapService::unreturned())->pluck('loan_id')->all();
-            $this->assertNotContains($pjblActive->id, $recapIds, 'PJBL yang masih jauh dari jatuh tempo tidak boleh spam alarm rekap harian');
+            $this->assertNotContains($pjblActive->id, $recapIds, 'Pinjaman Berjangka yang masih jauh dari jatuh tempo tidak boleh spam alarm rekap harian');
             $this->assertContains($critLoan->id, $recapIds, 'Pinjaman harian aktif wajib masuk rekap harian');
         } finally {
             foreach ($createdLoans as $l) {
