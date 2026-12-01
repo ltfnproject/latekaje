@@ -209,6 +209,10 @@
                         <label>{{ __("settings.gowa_base") }}</label>
                         <input wire:model="form.gowa_base_url" placeholder="http://127.0.0.1:3000" class="lk-input lk-mono" />
                     </div>
+                    <div class="lk-field lk-span">
+                        <label>{{ __("settings.gowa_device_id") }} <span class="lk-opt">{{ __("settings.gowa_device_id_hint") }}</span></label>
+                        <input wire:model="form.gowa_device_id" placeholder="{{ __('settings.gowa_device_id_placeholder') }}" class="lk-input lk-mono" />
+                    </div>
                     <div class="lk-field">
                         <label>{{ __("settings.basic_user") }} <span class="lk-opt">{{ __("settings.optional") }}</span></label>
                         <input wire:model="form.gowa_user" class="lk-input" />

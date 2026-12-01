@@ -272,6 +272,8 @@ class ProcurementService
             $consumablesDelta = 0;
 
             // 1. Sinkronisasi Aset Satuan (Serialized) per asset_id — menjaga kode QR lama tetap utuh
+            // Sertakan seluruh asset_id yang sudah memiliki AssetItem pada batch ini agar unit yatim / aset
+            // yang berubah mode tetap ikut dibersihkan saat barisnya dihapus dari batch.
             $oldSerializedIds = collect($previousSnapshot['items'] ?? [])
                 ->filter(fn (array $row): bool => empty($row['is_bulk']))
                 ->pluck('asset_id')
@@ -282,7 +284,17 @@ class ProcurementService
                 ->pluck('asset_id')
                 ->map(fn ($id): int => (int) $id);
 
-            $allSerializedAssetIds = $oldSerializedIds->merge($newSerializedIds)->unique()->values();
+            $existingUnitAssetIds = AssetItem::query()
+                ->where('procurement_id', $locked->id)
+                ->distinct()
+                ->pluck('asset_id')
+                ->map(fn ($id): int => (int) $id);
+
+            $allSerializedAssetIds = $oldSerializedIds
+                ->merge($newSerializedIds)
+                ->merge($existingUnitAssetIds)
+                ->unique()
+                ->values();
 
             foreach ($allSerializedAssetIds as $assetId) {
                 $asset = Asset::with('category')->find($assetId);
@@ -294,7 +306,9 @@ class ProcurementService
                     ->get();
 
                 $oldSlots = [];
-                foreach (collect($previousSnapshot['items'] ?? [])->where('asset_id', $assetId) as $oldLine) {
+                foreach (collect($previousSnapshot['items'] ?? [])
+                    ->where('asset_id', $assetId)
+                    ->filter(fn (array $row): bool => empty($row['is_bulk'])) as $oldLine) {
                     $oldQty = max(1, (int) ($oldLine['quantity'] ?? 1));
                     $oldFactorySerials = collect(preg_split('/\r\n|\r|\n/', (string) ($oldLine['serial_numbers_text'] ?? '')))
                         ->map(fn ($s) => trim((string) $s))
@@ -315,7 +329,9 @@ class ProcurementService
                 }
 
                 $targetSlots = [];
-                foreach ($locked->items->where('asset_id', $assetId) as $line) {
+                foreach ($locked->items
+                    ->where('asset_id', $assetId)
+                    ->filter(fn ($line): bool => $line->asset !== null && ! $line->asset->isBulkReturnable()) as $line) {
                     $qty = max(1, (int) $line->quantity);
                     $factorySerials = collect(preg_split('/\r\n|\r|\n/', (string) ($line->serial_numbers_text ?? '')))
                         ->map(fn ($s) => trim((string) $s))
@@ -339,14 +355,16 @@ class ProcurementService
                 $targetCount = count($targetSlots);
                 $overlap = min($existingCount, $targetCount);
 
-                // 1a. Perbarui unit eksisting tanpa menyentuh kode QR (field-level diff agar mutasi/tiket kerusakan unit tidak tertimpa)
+                // 1a. Perbarui unit eksisting tanpa menyentuh kode QR (field-level diff agar mutasi/tiket kerusakan & harga KKK tidak tertimpa)
                 for ($i = 0; $i < $overlap; $i++) {
                     /** @var AssetItem $unit */
                     $unit = $existingUnits[$i];
                     $slot = $targetSlots[$i];
                     $oldSlot = $oldSlots[$i] ?? null;
 
-                    $unit->purchase_price = $slot['purchase_price'];
+                    if ($oldSlot === null || $slot['purchase_price'] !== $oldSlot['purchase_price']) {
+                        $unit->purchase_price = $slot['purchase_price'];
+                    }
 
                     if ($slot['factory_sn'] !== null) {
                         $unit->serial_number_pabrik = $slot['factory_sn'];
@@ -536,6 +554,28 @@ class ProcurementService
                     }
                 } else {
                     $reduce = abs($delta);
+
+                    // Fallback bila lokasi / titik simpan wadah massal pernah diubah langsung di menu Wadah Pinjam Massal
+                    if (! $bulk) {
+                        $byLocation = BulkStock::query()
+                            ->where('asset_id', $meta['asset_id'])
+                            ->where('location_id', $meta['location_id'])
+                            ->lockForUpdate()
+                            ->get();
+
+                        if ($byLocation->count() === 1) {
+                            $bulk = $byLocation->first();
+                        } else {
+                            $byAsset = BulkStock::query()
+                                ->where('asset_id', $meta['asset_id'])
+                                ->lockForUpdate()
+                                ->get();
+                            if ($byAsset->count() === 1) {
+                                $bulk = $byAsset->first();
+                            }
+                        }
+                    }
+
                     if ($bulk) {
                         $freeQty = max(0, (int) $bulk->total_qty - (int) $bulk->borrowed_qty);
                         if ($freeQty < $reduce) {
@@ -688,7 +728,9 @@ class ProcurementService
                 ->with(['items.asset', 'consumableItems.consumable'])
                 ->findOrFail($procurement->getKey());
 
-            if (! $locked->isGenerated()) {
+            if (! $locked->isGenerated()
+                && ! $locked->assetItems()->exists()
+                && ! $locked->consumableTransactions()->exists()) {
                 return [
                     'units_deleted' => 0,
                     'bulk_reverted' => 0,

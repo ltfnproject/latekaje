@@ -649,4 +649,80 @@ class SecurityHardeningTest extends TestCase
             $borrower->delete();
         }
     }
+
+    public function test_gowa_client_sends_device_id_header_and_normalizes_indonesian_phone_target(): void
+    {
+        $prevEnabled = Setting::where('key', 'gowa_enabled')->value('value');
+        $prevBase = Setting::where('key', 'gowa_base_url')->value('value');
+        $prevDevice = Setting::where('key', 'gowa_device_id')->value('value');
+        $prevTarget = Setting::where('key', 'gowa_target')->value('value');
+        $prevRelay = Setting::where('key', 'gowa_relay_url')->value('value');
+
+        $kkk = User::updateOrCreate(
+            ['email' => 'sec-gowa-kkk@latekaje.test'],
+            ['name' => 'KKK Uji GOWA', 'password' => 'secret1234', 'role' => 'admin', 'is_active' => true, 'must_change_password' => false],
+        );
+
+        try {
+            // 1. Uji normalisasi nomor target lokal Indonesia -> 628... & pertahankan JID grup
+            $this->assertSame('6289667960945', \App\Services\GowaClient::normalizeTarget('089667960945'));
+            $this->assertSame('6289667960945', \App\Services\GowaClient::normalizeTarget('+62 896-6796-0945'));
+            $this->assertSame('120363012345@g.us', \App\Services\GowaClient::normalizeTarget(' 120363012345@g.us '));
+
+            // 2. Uji simpan gowa_device_id lewat halaman NotificationSettings (KKK)
+            $this->actingAs($kkk);
+            \Livewire\Livewire::test(\App\Filament\Pages\NotificationSettings::class)
+                ->set('form.gowa_enabled', true)
+                ->set('form.gowa_base_url', 'https://wabot.example.com/')
+                ->set('form.gowa_device_id', '  tjkt-device-01  ')
+                ->set('form.gowa_target', '089667960945')
+                ->set('form.gowa_relay_url', '')
+                ->call('save');
+
+            $this->assertSame('tjkt-device-01', Setting::get('gowa_device_id'));
+
+            // 3. Uji Http::fake() -> header X-Device-Id wajib dikirim di /app/devices & /send/message + nomor 08.. dinormalisasi
+            \Illuminate\Support\Facades\Http::fake([
+                'https://wabot.example.com/app/devices' => \Illuminate\Support\Facades\Http::response(['code' => 'SUCCESS', 'results' => []], 200),
+                'https://wabot.example.com/send/message' => \Illuminate\Support\Facades\Http::response(['code' => 'SUCCESS'], 200),
+            ]);
+
+            $client = \App\Services\GowaClient::fromSettings();
+            $this->assertSame('tjkt-device-01', $client->deviceId);
+
+            $devRes = $client->devices();
+            $this->assertTrue($devRes['ok']);
+
+            $sendRes = $client->sendMessage('089667960945', 'Halo TJKT');
+            $this->assertTrue($sendRes['ok']);
+
+            \Illuminate\Support\Facades\Http::assertSent(function (\Illuminate\Http\Client\Request $req): bool {
+                return $req->url() === 'https://wabot.example.com/app/devices'
+                    && $req->header('X-Device-Id') === ['tjkt-device-01'];
+            });
+
+            \Illuminate\Support\Facades\Http::assertSent(function (\Illuminate\Http\Client\Request $req): bool {
+                return $req->url() === 'https://wabot.example.com/send/message'
+                    && $req->header('X-Device-Id') === ['tjkt-device-01']
+                    && ($req->data()['phone'] ?? null) === '6289667960945';
+            });
+
+            // 4. Jika Device ID kosong -> tetap kompatibel GOWA lama tanpa header X-Device-Id
+            $legacyClient = new \App\Services\GowaClient('https://wabot.example.com', null, null, null);
+            $this->assertTrue($legacyClient->devices()['ok']);
+            \Illuminate\Support\Facades\Http::assertSent(function (\Illuminate\Http\Client\Request $req): bool {
+                return $req->url() === 'https://wabot.example.com/app/devices'
+                    && ! $req->hasHeader('X-Device-Id');
+            });
+        } finally {
+            Setting::set('gowa_enabled', (string) ($prevEnabled ?? '0'));
+            Setting::set('gowa_base_url', (string) ($prevBase ?? ''));
+            Setting::set('gowa_device_id', (string) ($prevDevice ?? ''));
+            Setting::set('gowa_target', (string) ($prevTarget ?? ''));
+            Setting::set('gowa_relay_url', (string) ($prevRelay ?? ''));
+            ActivityLog::where('user_id', $kkk->id)->where('action', 'settings.updated')->delete();
+            Auth::logout();
+            $kkk->delete();
+        }
+    }
 }

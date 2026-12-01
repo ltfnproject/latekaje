@@ -23,6 +23,7 @@ class NotificationSettings extends Page
         'recap_time',
         'gowa_enabled',
         'gowa_base_url',
+        'gowa_device_id',
         'gowa_user',
         'gowa_pass',
         'gowa_target',
@@ -126,6 +127,7 @@ class NotificationSettings extends Page
             'recap_time' => Setting::get('recap_time', '16:00'),
             'gowa_enabled' => Setting::boolean('gowa_enabled', false),
             'gowa_base_url' => Setting::get('gowa_base_url', ''),
+            'gowa_device_id' => Setting::get('gowa_device_id', ''),
             'gowa_user' => Setting::get('gowa_user', ''),
             'gowa_pass' => Setting::get('gowa_pass', ''),
             'gowa_target' => Setting::get('gowa_target', ''),
@@ -182,6 +184,10 @@ class NotificationSettings extends Page
             }
 
             $value = $this->form[$key];
+            if ($key === 'gowa_device_id') {
+                $value = trim((string) $value);
+                $this->form[$key] = $value;
+            }
             Setting::set($key, is_bool($value) ? ($value ? '1' : '0') : $value);
             $savedKeys[] = $key;
         }

@@ -1151,18 +1151,28 @@ class Phase2InventoryTest extends TestCase
             ProcurementService::generateInventory($batch);
             $batch->refresh();
 
-            // 1. Hak akses edit KETAT: hanya KKK & Super Admin (Toolman ditolak walau Delegasi ON!)
+            // 1. Hak akses edit (Opsi A): KKK & Super Admin selalu bisa; Toolman bisa Edit saat Delegasi ON (tanpa Hapus), & diblokir saat Delegasi OFF
             $this->assertTrue(Gate::forUser($superadmin)->allows('update', $batch));
             $this->assertTrue(Gate::forUser($kkk)->allows('update', $batch));
-            $this->assertFalse(Gate::forUser($toolman)->allows('update', $batch));
+            $this->assertTrue(Gate::forUser($toolman)->allows('update', $batch), 'Toolman wajib boleh edit batch saat Delegasi ON');
             $this->assertTrue(Gate::forUser($toolman)->allows('create', Procurement::class));
+            $this->assertFalse(Gate::forUser($toolman)->allows('delete', $batch), 'Opsi A: Hapus / Reset Generate tetap khusus KKK & Super Admin');
 
             $editUrl = "/admin/procurements/{$batch->id}/edit";
             $this->get($editUrl)->assertOk();
             $this->flushSession();
             $this->actingAs($superadmin)->get($editUrl)->assertOk();
             $this->flushSession();
+            $this->actingAs($toolman)->get($editUrl)->assertOk();
+
+            // Saat Delegasi OFF → Toolman wajib ditolak 403
+            GovernanceService::setToolmanDelegation(false, null, $kkk);
+            $this->assertFalse(Gate::forUser($toolman)->allows('update', $batch));
+            $this->flushSession();
             $this->actingAs($toolman)->get($editUrl)->assertForbidden();
+
+            // Nyalakan kembali Delegasi untuk pengujian edit Toolman nanti
+            GovernanceService::setToolmanDelegation(true, 24, $kkk);
 
             // Simpan QR asli 2 laptop + simulasikan mutasi lapangan:
             // - unit #1 dipindah ke Lab KKPI (kondisi baik)
@@ -1376,6 +1386,49 @@ class Phase2InventoryTest extends TestCase
             $this->assertSame(6, $bulk->fresh()->total_qty);
             $this->assertSame(6, $bulk->fresh()->available_qty);
             $this->assertSame(11, $rj45->fresh()->stock);
+
+            // 6. Toolman (saat Delegasi ON) mengedit batch: mengubah rak & menghapus 1 baris barang satuan
+            //    → harga perolehan KKK (11.500.000) WAJIB tetap utuh & unit barang yang dihapus WAJIB ikut terhapus dari Data Unit!
+            $extraAsset = Asset::create([
+                'category_id' => $pcCat->id,
+                'nama_alat' => 'Mouse Uji Hapus Batch',
+                'spesifikasi' => 'USB Optical',
+                'tracking_mode' => Asset::MODE_SERIALIZED,
+            ]);
+            $extraLine = $batch->items()->create([
+                'asset_id' => $extraAsset->id,
+                'location_id' => $gudang->id,
+                'quantity' => 2,
+                'initial_condition' => 'baik',
+                'initial_status' => AssetItem::STATUS_AVAILABLE,
+                'unit_price' => 75000,
+            ]);
+            ProcurementService::syncGeneratedInventory($batch, ProcurementService::captureSnapshot($batch));
+            $this->assertSame(2, AssetItem::where('procurement_id', $batch->id)->where('asset_id', $extraAsset->id)->count());
+
+            // Simulasikan pula perubahan tracking_mode aset extra (serialized -> bulk) sebelum dihapus dari batch
+            $extraAsset->update(['tracking_mode' => Asset::MODE_BULK_RETURNABLE]);
+
+            $this->flushSession();
+            $this->actingAs($toolman);
+
+            $curLaptopLine = $batch->items()->where('asset_id', $laptopAsset->id)->firstOrFail();
+
+            Livewire::test(EditProcurement::class, ['record' => $batch->getRouteKey()])
+                ->set("data.items.record-{$curLaptopLine->id}.storage_spot", 'Almari Victus Toolman')
+                ->callFormComponentAction('items', 'delete', arguments: ['item' => "record-{$extraLine->id}"])
+                ->call('save')
+                ->assertHasNoFormErrors();
+
+            $this->assertSame(0, AssetItem::where('procurement_id', $batch->id)->where('asset_id', $extraAsset->id)->count(), 'Unit dari baris yang dihapus (termasuk yang sempat berubah mode) WAJIB ikut terhapus di Data Unit');
+            $afterToolmanUnits = AssetItem::where('procurement_id', $batch->id)->where('asset_id', $laptopAsset->id)->orderBy('id')->get();
+            $this->assertCount(2, $afterToolmanUnits);
+            $this->assertSame('Almari Victus Toolman', $afterToolmanUnits[0]->storage_spot);
+            $this->assertSame(11500000, $afterToolmanUnits[0]->purchase_price, 'Harga perolehan KKK tidak boleh tertimpa null saat Toolman mengedit batch');
+            $this->assertSame(11500000, $curLaptopLine->fresh()->unit_price);
+
+            // Cleanup extra asset
+            $extraAsset->delete();
         } finally {
             foreach ([$loan1, $loan2] as $ln) {
                 if ($ln) {

@@ -102,7 +102,7 @@ LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pen
 
 ### Barang Masuk (Pengadaan) & Sumber Anggaran
 - **Sumber Anggaran (`funding_sources`)**: relasi 1-to-Many ke transaksi pengadaan (`BOS`, `BANPEM`, `Kas TJKT`, `Komite`, `CSR`, dll.) dengan agregasi otomatis total unit & estimasi nilai (`Rp`, khusus KKK/Super Admin).
-- **Barang Masuk (`procurements`)**: 2 tipe batch (**Pengadaan / Barang Baru** & **Inventaris Lama / Saldo Awal**), 1 form Repeater untuk mencatat banyak **Aset (satuan/massal) sekaligus Bahan Habis Pakai (BHP)** + tombol inline `+ Buat Aset Baru`, upload **1–10 foto fisik rombongan** (auto-compress 2 lapis di browser hingga maks 20 MB mentah → `≤1600px` JPEG & disanitasi via `SecureImageService` ke disk privat `/files/procurements/{id}/photos/{index}`), **halaman Detail Batch** lengkap dengan tab Daftar Unit & Rincian BHP, **tombol 1-klik `Cetak QR Batch Ini`**, **Edit Cerdas Atomik khusus KKK & Super Admin** (memperbarui harga, rak, SN pabrik, & tambah/kurang qty langsung tanpa mengubah QR lama, dengan guard anti-hapus unit dipinjam/Kit/BHP terpakai), serta **Reset / Pembatalan Batch Atomik** tanpa meninggalkan data yatim.
+- **Barang Masuk (`procurements`)**: 2 tipe batch (**Pengadaan / Barang Baru** & **Inventaris Lama / Saldo Awal**), 1 form Repeater untuk mencatat banyak **Aset (satuan/massal) sekaligus Bahan Habis Pakai (BHP)** + tombol inline `+ Buat Aset Baru`, upload **1–10 foto fisik rombongan** (auto-compress 2 lapis di browser hingga maks 20 MB mentah → `≤1600px` JPEG & disanitasi via `SecureImageService` ke disk privat `/files/procurements/{id}/photos/{index}`), **halaman Detail Batch** lengkap dengan tab Daftar Unit & Rincian BHP, **tombol 1-klik `Cetak QR Batch Ini`**, **Edit Cerdas Atomik** untuk **KKK, Super Admin, & Toolman saat Delegasi ON** (non-harga — menjaga harga KKK tetap utuh, memperbarui rak/lokasi/SN pabrik & tambah/kurang/hapus baris langsung tanpa mengubah QR lama, dengan guard anti-hapus unit dipinjam/Kit/BHP terpakai), serta **Reset / Pembatalan Batch Atomik** (khusus KKK & Super Admin) tanpa meninggalkan data yatim.
 
 ### Cetak QR 5 Preset Monokrom & Native Brother P-touch Editor 6 (`.lbxs`)
 Halaman `/print-qr` (dilindungi Gate `print:AssetItem`) mendukung filter `Belum Dicetak`, `Semua Unit`, `Batch Barang Masuk`, `Wadah Massal` (`type=bulk`), & `Kit Custom` (`type=kit`), lengkap dengan checkbox opsional **`Tampilkan Lokasi di Stiker`** (default mati untuk unit satuan agar tetap valid saat berpindah ruangan; default aktif untuk wadah massal & kit) serta tombol **`Cetak & Tandai Sudah Dicetak`**:
@@ -130,7 +130,7 @@ Halaman `/print-qr` (dilindungi Gate `print:AssetItem`) mendukung filter `Belum 
 
 ### Log Aktivitas & Setting
 - **Log Aktivitas Berbasis Role (`activity_logs`)**: *append-only* & *immutable* dengan *auto-redact* field sensitif (`password`, `secret`, `token`, `pass`, `pin`). Super Admin & KKK melihat semua log; Toolman & Admin Prakerin melihat log operasional lapangan; Peminjam hanya melihat riwayat pinjam miliknya sendiri.
-- **Setting (`NotificationSettings`)**: Bahasa (`ID`/`EN`), **Tata Kelola TJKT** (Toggle ON/OFF **Delegasi KKK → Toolman** dengan batas waktu otomatis + **Mode Ketat Barang Baru**), **Mode Perawatan Pintar** (tamu, Peminjam, & Admin Prakerin melihat halaman perawatan 503 resmi TJKT dengan pesan kustom, sedangkan **Super Admin, KKK, & Toolman** tetap bisa login normal di `/admin/login` dari perangkat mana saja lengkap dengan banner pengingat), API Token Sanctum (khusus Super Admin), serta **GOWA WhatsApp & Webhook** terenkripsi *at-rest* (`enc::`) + anti-SSRF (`SafeUrl`).
+- **Setting (`NotificationSettings`)**: Bahasa (`ID`/`EN`), **Tata Kelola TJKT** (Toggle ON/OFF **Delegasi KKK → Toolman** dengan batas waktu otomatis + **Mode Ketat Barang Baru**), **Mode Perawatan Pintar** (tamu, Peminjam, & Admin Prakerin melihat halaman perawatan 503 resmi TJKT dengan pesan kustom, sedangkan **Super Admin, KKK, & Toolman** tetap bisa login normal di `/admin/login` dari perangkat mana saja lengkap dengan banner pengingat), API Token Sanctum (khusus Super Admin), serta **GOWA WhatsApp** (dukungan multi-device `Device ID` / `X-Device-Id` + normalisasi `08... → 628...`) & **Webhook** terenkripsi *at-rest* (`enc::`) + anti-SSRF (`SafeUrl`).
 
 ---
 
@@ -145,7 +145,7 @@ Halaman `/print-qr` (dilindungi Gate `print:AssetItem`) mendukung filter `Belum 
 | Log Aktivitas (Read-Only, Immutable) | Semua log | Semua log | Log operasional saja | Log operasional saja | 🔒 Milik sendiri saja |
 | Master Aset, Kategori, Lokasi, Grup | ✅ | ✅ | Lihat *(+ ubah saat Delegasi ON)* | Lihat saja | ❌ |
 | Sumber Anggaran & Harga (`Rp`) | ✅ | ✅ | ❌ *(tersembunyi)* | ❌ | ❌ |
-| Barang Masuk / Pengadaan | ✅ | ✅ | Lihat *(+ input non-harga saat Delegasi ON)* | ❌ | ❌ |
+| Barang Masuk / Pengadaan | ✅ | ✅ | Lihat *(+ input & edit non-harga saat Delegasi ON, tanpa hapus)* | ❌ | ❌ |
 | Unit Fisik, Kit Custom, Wadah Massal, BHP | ✅ | ✅ | Tambah/Ubah *(tanpa hapus permanen)* | Operasional terbatas | ❌ |
 | Cetak QR (`/print-qr`) & Export `.lbxs`/`.xlsx` | ✅ | ✅ | ✅ | ✅ | ❌ (`403`) |
 | Pinjam & Kembali Alat | ✅ *(+ Tutup Paksa)* | ✅ | ✅ | ✅ *(reguler)* | 🔒 Mandiri (wajib foto kembali) |

@@ -11,15 +11,44 @@ class GowaClient
         public readonly string $baseUrl,
         public readonly ?string $user = null,
         public readonly ?string $pass = null,
+        public readonly ?string $deviceId = null,
     ) {}
 
     public static function fromSettings(): self
     {
+        $deviceId = trim((string) \App\Models\Setting::get('gowa_device_id', ''));
+
         return new self(
             self::normalizeBase((string) \App\Models\Setting::get('gowa_base_url', '')),
             (string) \App\Models\Setting::get('gowa_user', '') ?: null,
             (string) \App\Models\Setting::get('gowa_pass', '') ?: null,
+            $deviceId !== '' ? $deviceId : null,
         );
+    }
+
+    /**
+     * Normalisasi target WA: pertahankan JID (@g.us / @s.whatsapp.net),
+     * dan ubah awalan lokal Indonesia 08... -> 628... agar kompatibel dengan GOWA.
+     */
+    public static function normalizeTarget(string $target): string
+    {
+        $clean = trim($target);
+
+        if ($clean === '' || str_contains($clean, '@')) {
+            return $clean;
+        }
+
+        $digits = preg_replace('/[^0-9]/', '', $clean) ?? '';
+
+        if ($digits === '') {
+            return $clean;
+        }
+
+        if (str_starts_with($digits, '0')) {
+            return '62'.substr($digits, 1);
+        }
+
+        return $digits;
     }
 
     /**
@@ -66,6 +95,10 @@ class GowaClient
             $req = $req->withBasicAuth($this->user, (string) $this->pass);
         }
 
+        if ($this->deviceId !== null && $this->deviceId !== '') {
+            $req = $req->withHeaders(['X-Device-Id' => $this->deviceId]);
+        }
+
         return $req;
     }
 
@@ -80,8 +113,13 @@ class GowaClient
             }
 
             try {
+                $headers = ['X-Relay-Secret' => $relay['secret']];
+                if ($this->deviceId !== null && $this->deviceId !== '') {
+                    $headers['X-Device-Id'] = $this->deviceId;
+                }
+
                 $res = Http::timeout(15)->withoutRedirecting()->acceptJson()
-                    ->withHeaders(['X-Relay-Secret' => $relay['secret']])
+                    ->withHeaders($headers)
                     ->get($targetUrl);
 
                 $data = $res->json() ?? [];
@@ -109,9 +147,11 @@ class GowaClient
         }
     }
 
-    /** Kirim pesan teks. $target = nomor (628..) atau JID grup. */
+    /** Kirim pesan teks. $target = nomor (08../628..) atau JID grup. */
     public function sendMessage(string $target, string $message): array
     {
+        $normalizedTarget = self::normalizeTarget($target);
+
         if ($relay = self::relayConfig()) {
             $targetUrl = rtrim($relay['url'], '/').'/send';
             $check = SafeUrl::validate($targetUrl);
@@ -120,11 +160,16 @@ class GowaClient
             }
 
             try {
-                $res = Http::timeout(20)->withoutRedirecting()->acceptJson()->post($targetUrl, [
+                $payload = [
                     'secret' => $relay['secret'],
-                    'target' => $target,
+                    'target' => $normalizedTarget,
                     'message' => $message,
-                ]);
+                ];
+                if ($this->deviceId !== null && $this->deviceId !== '') {
+                    $payload['device_id'] = $this->deviceId;
+                }
+
+                $res = Http::timeout(20)->withoutRedirecting()->acceptJson()->post($targetUrl, $payload);
 
                 $data = $res->json() ?? [];
                 $ok = $res->successful() && ($data['ok'] ?? false);
@@ -143,7 +188,7 @@ class GowaClient
 
         try {
             $res = $this->client()->post($targetUrl, [
-                'phone' => $target,
+                'phone' => $normalizedTarget,
                 'message' => $message,
             ]);
 
