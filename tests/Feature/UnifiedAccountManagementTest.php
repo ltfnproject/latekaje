@@ -325,14 +325,24 @@ class UnifiedAccountManagementTest extends TestCase
                 ->assertDontSee('Harga Perolehan')
                 ->assertDontSee('45.000');
 
-            // 2. Peminjam bisa cek Kit & Wadah Massal via Livewire lookupCode
+            // 2. Peminjam bisa cek Kit & Wadah Massal via Livewire lookupCode, dan input otomatis dikosongkan setelah scan/Enter
             Livewire::test(ScanLookup::class)
-                ->call('lookupCode', $kit->code)
+                ->set('codeInput', $kit->code)
+                ->call('lookupCode')
+                ->assertSet('codeInput', '')
+                ->assertDispatched('lk-cart-beep')
                 ->assertSee('Kit IoT Lookup')
                 ->assertSee('TJKT-IOT-7766')
-                ->call('lookupCode', $bulk->container_qr)
+                ->set('codeInput', $bulk->container_qr)
+                ->call('lookupCode')
+                ->assertSet('codeInput', '')
                 ->assertSee('Box Patchcord Lookup')
-                ->assertSee('8 pcs');
+                ->assertSee('8 pcs')
+                ->set('codeInput', 'KODE-TIDAK-ADA-999')
+                ->call('lookupCode')
+                ->assertSet('codeInput', '')
+                ->assertDispatched('lk-lookup-refocus')
+                ->assertSee('tidak ditemukan');
 
             // 3. KKK melihat harga perolehan & detail finansial pada unit
             $this->flushSession();

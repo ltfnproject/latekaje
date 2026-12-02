@@ -2,6 +2,17 @@
     <div
         class="lk-about-shell"
         x-data="{
+            refocusInput() {
+                const el = document.getElementById('lk-lookup-scan-input');
+                if (!el) return;
+                el.value = '';
+                if (!window.latekajeIsMobileDevice || !window.latekajeIsMobileDevice()) {
+                    setTimeout(() => {
+                        el.value = '';
+                        el.focus();
+                    }, 50);
+                }
+            },
             init() {
                 window.addEventListener('lk-cart-beep', () => {
                     try {
@@ -16,6 +27,11 @@
                         osc.start();
                         setTimeout(() => { osc.stop(); ctx.close(); }, 95);
                     } catch (e) {}
+                    this.refocusInput();
+                });
+
+                window.addEventListener('lk-lookup-refocus', () => {
+                    this.refocusInput();
                 });
             }
         }"

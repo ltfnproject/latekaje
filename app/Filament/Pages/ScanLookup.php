@@ -73,11 +73,13 @@ class ScanLookup extends Page
 
         if ($raw === '') {
             $this->errorMessage = 'Masukkan atau scan kode QR terlebih dahulu.';
+            $this->dispatch('lk-lookup-refocus');
 
             return;
         }
 
-        $this->codeInput = $raw;
+        // Kosongkan field segera agar USB 2D Barcode/QR Scanner siap langsung memindai kode berikutnya tanpa hapus manual
+        $this->codeInput = '';
         $needle = mb_strtolower($raw);
         $prefixedNeedle = str_starts_with($needle, 'tjkt-') ? $needle : 'tjkt-'.$needle;
 
@@ -155,6 +157,7 @@ class ScanLookup extends Page
         }
 
         $this->errorMessage = "Kode \"{$raw}\" tidak ditemukan pada Unit Fisik, Kit Custom, Wadah Massal, maupun Katalog Aset.";
+        $this->dispatch('lk-lookup-refocus');
     }
 
     public function clearResult(): void
@@ -162,6 +165,7 @@ class ScanLookup extends Page
         $this->codeInput = '';
         $this->errorMessage = '';
         $this->result = null;
+        $this->dispatch('lk-lookup-refocus');
     }
 
     /**
