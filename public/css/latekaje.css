@@ -1039,3 +1039,240 @@
     font-size: 0.76rem;
     color: var(--lk-text-muted);
 }
+
+/* ==========================================================================
+   Modal Setting Barcode Scanner (Deli ES228WB / S228WB — Khusus Petugas)
+   ========================================================================== */
+.lk-scanner-cfg-trigger {
+    display: inline-flex;
+    align-items: center;
+}
+.lk-scfg-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(3px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+.lk-scfg-dialog {
+    width: 100%;
+    max-width: 780px;
+    max-height: 90vh;
+    background: var(--lk-surface);
+    color: var(--lk-text);
+    border: 1px solid var(--lk-border-subtle);
+    border-radius: 1rem;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.38);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.lk-scfg-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--lk-border-subtle);
+    background: var(--lk-surface-alt);
+}
+.lk-scfg-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--lk-text);
+}
+.lk-scfg-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.8rem;
+    color: var(--lk-text-muted);
+}
+.lk-scfg-body {
+    padding: 1rem 1.25rem 1.25rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+.lk-scfg-empty {
+    padding: 0.85rem 1rem;
+    border-radius: 0.75rem;
+    border: 1px dashed var(--lk-border-subtle);
+    background: var(--lk-surface-alt);
+    font-size: 0.84rem;
+    color: var(--lk-text-muted);
+    text-align: center;
+}
+.lk-scfg-stage {
+    padding: 1rem;
+    border-radius: 0.85rem;
+    border: 2px solid var(--lk-primary-border);
+    background: var(--lk-primary-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+.lk-scfg-stage.is-danger {
+    border-color: var(--lk-danger);
+    background: var(--lk-danger-soft);
+}
+.lk-scfg-stage-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+.lk-scfg-stage-group {
+    display: block;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--lk-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.lk-scfg-stage-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-top: 0.15rem;
+}
+.lk-scfg-stage-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: var(--lk-text);
+}
+/* Kartu putih murni WAJIB agar kontras barcode tetap 100% terbaca di Dark Mode */
+.lk-scfg-white-card {
+    background: #ffffff !important;
+    border: 2px solid #0f172a;
+    border-radius: 0.75rem;
+    padding: 1.25rem 1.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 150px;
+}
+.lk-scfg-img {
+    display: block;
+    background: #ffffff;
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+    max-width: 100%;
+    height: auto;
+}
+.lk-scfg-img-1d {
+    width: min(100%, 420px);
+}
+.lk-scfg-img-qr {
+    width: min(100%, 210px);
+}
+.lk-scfg-hint {
+    margin: 0;
+    font-size: 0.83rem;
+    line-height: 1.48;
+    color: var(--lk-text);
+}
+.lk-scfg-output {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+.lk-scfg-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+.lk-scfg-group {
+    padding: 0.85rem 0.95rem;
+    border-radius: 0.75rem;
+    background: var(--lk-surface-alt);
+    border: 1px solid var(--lk-border-subtle);
+}
+.lk-scfg-group-head {
+    margin-bottom: 0.6rem;
+}
+.lk-scfg-group-title {
+    margin: 0;
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: var(--lk-text);
+}
+.lk-scfg-group-sub {
+    margin: 0.15rem 0 0;
+    font-size: 0.76rem;
+    color: var(--lk-text-muted);
+}
+.lk-scfg-btn-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+    gap: 0.5rem;
+}
+.lk-scfg-opt-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--lk-border-subtle);
+    background: var(--lk-surface);
+    color: var(--lk-text);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+.lk-scfg-opt-btn:hover {
+    border-color: var(--lk-primary);
+    background: var(--lk-primary-soft);
+}
+.lk-scfg-opt-btn.is-active {
+    border-color: var(--lk-primary);
+    background: var(--lk-primary);
+    color: #ffffff;
+}
+.lk-scfg-opt-btn.is-danger:hover {
+    border-color: var(--lk-danger);
+    background: var(--lk-danger-soft);
+}
+.lk-scfg-opt-btn.is-danger.is-active {
+    border-color: var(--lk-danger);
+    background: var(--lk-danger);
+    color: #ffffff;
+}
+.lk-scfg-opt-btn.is-success:not(.is-active) {
+    border-color: rgba(16, 185, 129, 0.45);
+}
+.lk-scfg-opt-label {
+    line-height: 1.25;
+}
+.lk-scfg-opt-badge {
+    flex-shrink: 0;
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 0.12rem 0.42rem;
+    border-radius: 999px;
+    background: var(--lk-surface-alt);
+    color: var(--lk-text-muted);
+    border: 1px solid var(--lk-border-subtle);
+}
+.lk-scfg-opt-btn.is-active .lk-scfg-opt-badge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    border-color: transparent;
+}
+@media (max-width: 640px) {
+    .lk-scfg-btn-grid {
+        grid-template-columns: 1fr;
+    }
+    .lk-scfg-white-card {
+        padding: 1rem;
+    }
+}

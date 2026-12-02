@@ -316,12 +316,14 @@ class UnifiedAccountManagementTest extends TestCase
         $kit->items()->create(['item_type' => KitItem::TYPE_BULK, 'bulk_stock_id' => $bulk->id, 'quantity' => 2]);
 
         try {
-            // 1. Peminjam bisa cek unit via kode pendek stiker Micro 12x12mm (IOT-7766), TIDAK melihat harga perolehan
+            // 1. Peminjam bisa cek unit via kode pendek stiker Micro 12x12mm (IOT-7766), TIDAK melihat harga perolehan & TIDAK melihat tombol Setting Scanner
             $this->actingAs($borrower);
             $this->get('/admin/scan-lookup?code=IOT-7766')
                 ->assertOk()
                 ->assertSee('Sensor DHT22 Uji Lookup')
                 ->assertSee('3.3V-5V Digital Temp & Humidity')
+                ->assertSee('wire:ignore', false)
+                ->assertDontSee('Setting Scanner')
                 ->assertDontSee('Harga Perolehan')
                 ->assertDontSee('45.000');
 
@@ -344,13 +346,38 @@ class UnifiedAccountManagementTest extends TestCase
                 ->assertDispatched('lk-lookup-refocus')
                 ->assertSee('tidak ditemukan');
 
-            // 3. KKK melihat harga perolehan & detail finansial pada unit
+            // 3. KKK (Petugas) melihat harga perolehan, tombol Setting Scanner Deli ES228WB, & seluruh 27 aset barcode PNG tersedia
             $this->flushSession();
             $this->actingAs($kkk)
                 ->get('/admin/scan-lookup?code=TJKT-IOT-7766')
                 ->assertOk()
                 ->assertSee('Harga Perolehan')
-                ->assertSee('45.000');
+                ->assertSee('45.000')
+                ->assertSee('Setting Scanner')
+                ->assertSee('Deli ES228WB')
+                ->assertSee('Mode Wireless 2.4G')
+                ->assertSee('Sleep 1 Menit')
+                ->assertSee('Sleep 30 Menit');
+
+            $this->actingAs($kkk)
+                ->get('/admin/loans/create')
+                ->assertOk()
+                ->assertSee('Setting Scanner')
+                ->assertSee('wire:ignore', false);
+
+            $expectedBarcodes = [
+                'wireless-24g', 'pair-24g', 'wireless-bluetooth', 'pair-bluetooth', 'bt-speed-normal', 'bt-speed-low',
+                'sleep-1m', 'sleep-30m', 'sleep-5m', 'sleep-10m', 'battery-status',
+                'terminator-cr', 'terminator-crlf', 'terminator-tab', 'terminator-none', 'factory-reset',
+                'read-manual', 'read-continuous', 'read-all-barcodes', 'read-default',
+                'sound-on', 'sound-off',
+                'mode-normal', 'mode-counting', 'data-upload', 'data-count', 'data-clear',
+            ];
+            foreach ($expectedBarcodes as $slug) {
+                $path = public_path("images/scanner/es228wb/{$slug}.png");
+                $this->assertFileExists($path, "Barcode PNG {$slug}.png wajib tersedia");
+                $this->assertGreaterThan(100, filesize($path));
+            }
         } finally {
             ActivityLog::where('subject_type', 'Kit')->where('subject_id', $kit->id)->delete();
             $kit->delete();

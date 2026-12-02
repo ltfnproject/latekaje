@@ -74,8 +74,8 @@
                 {{-- Kamera HP Otomatis (di PC default USB Scanner, kamera bisa dibuka manual) --}}
                 <div
                     class="lk-cam-box"
+                    wire:ignore
                     x-data="latekajeCartScanner('reader-checkout-cart', (code) => $wire.scanCode(code), { inputId: 'lk-cart-scan-input' })"
-                    x-init="init()"
                 >
                     <div class="lk-cam-toolbar">
                         <button type="button" x-show="!running" @click="openCamera()" class="lk-btn">
@@ -84,6 +84,7 @@
                         <button type="button" x-show="running" @click="stop()" class="lk-btn lk-btn-danger-outline">
                             ⏹ Matikan Kamera
                         </button>
+                        @include('filament.components.scanner-settings-modal')
                         <select x-show="running && cameras.length > 1" x-model="cameraId" @change="restart()" class="lk-select lk-select-sm">
                             <template x-for="c in cameras" :key="c.id">
                                 <option :value="c.id" x-text="c.label || c.id"></option>

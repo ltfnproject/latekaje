@@ -67,10 +67,11 @@
                 </button>
             </div>
 
+            @php($autoStartLookupCam = $result ? 'false' : 'true')
             <div
                 class="lk-cam-box"
-                x-data="latekajeCartScanner('reader-scan-lookup', (code) => $wire.lookupCode(code), { inputId: 'lk-lookup-scan-input', autoStart: {{ $result ? 'false' : 'true' }} })"
-                x-init="init()"
+                wire:ignore
+                x-data="latekajeCartScanner('reader-scan-lookup', (code) => $wire.lookupCode(code), { inputId: 'lk-lookup-scan-input', autoStart: {{ $autoStartLookupCam }} })"
             >
                 <div class="lk-cam-toolbar">
                     <button type="button" x-show="!running" @click="openCamera()" class="lk-btn">
@@ -79,6 +80,7 @@
                     <button type="button" x-show="running" @click="stop()" class="lk-btn lk-btn-danger-outline">
                         ⏹ Matikan Kamera
                     </button>
+                    @include('filament.components.scanner-settings-modal')
                     <select x-show="running && cameras.length > 1" x-model="cameraId" @change="restart()" class="lk-select lk-select-sm">
                         <template x-for="c in cameras" :key="c.id">
                             <option :value="c.id" x-text="c.label || c.id"></option>

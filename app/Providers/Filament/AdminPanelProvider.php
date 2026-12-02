@@ -270,7 +270,10 @@ class AdminPanelProvider extends PanelProvider
                             lastAt: 0,
                             observer: null,
                             _gen: 0,
+                            _inited: false,
                             init() {
+                                if (this._inited) return;
+                                this._inited = true;
                                 this.isMobile = latekajeIsMobileDevice();
                                 this.watchRemoval();
                                 const autoStart = opts.autoStart !== false;
@@ -359,6 +362,13 @@ class AdminPanelProvider extends PanelProvider
                                 this.lastAt = now;
                                 this.status = 'Terbaca: ' + txt + ' — siap scan berikutnya.';
                                 try { onDetected(txt); } catch (e) {}
+                                setTimeout(() => {
+                                    if (!this.running) return;
+                                    const vid = document.getElementById(readerId)?.querySelector('video');
+                                    if (vid && vid.paused) {
+                                        vid.play().catch(() => {});
+                                    }
+                                }, 180);
                             },
                             async stop() { this._gen++; await this.stopQuiet(); this.running = false; this.status = ''; },
                             async stopQuiet() {
