@@ -79,7 +79,8 @@ class LoanExporter extends Exporter
                 ->label(__('loans.exp_method')),
 
             ExportColumn::make('received_by')
-                ->label(__('loans.exp_received_by')),
+                ->label(__('loans.exp_received_by'))
+                ->state(fn (Loan $record): string => $record->returnCheckerName() ?? '-'),
         ];
     }
 

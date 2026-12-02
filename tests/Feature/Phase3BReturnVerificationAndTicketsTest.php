@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Loans\Pages\ListLoans;
 use App\Filament\Resources\Loans\Pages\ReturnLoan;
 use App\Models\ActivityLog;
 use App\Models\Asset;
@@ -18,6 +19,7 @@ use App\Models\User;
 use App\Services\DamageTicketService;
 use App\Services\LoanService;
 use App\Services\SecureImageService;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -169,10 +171,18 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
                 ->assertRedirect();
 
             $this->assertSame(Loan::STATUS_RETURNED, $loan->fresh()->status);
+            $this->assertSame($toolman->name, $loan->fresh()->returnCheckerName());
             $this->assertSame(AssetItem::STATUS_AVAILABLE, $u2->fresh()->status);
             $this->assertSame(9, $bulk->fresh()->available_qty);
             $this->assertSame(0, $bulk->fresh()->borrowed_qty);
             $this->assertSame(1, $bulk->fresh()->damaged_qty);
+
+            Livewire::test(ListLoans::class)
+                ->filterTable('status', Loan::STATUS_RETURNED)
+                ->assertSee('Cek: '.$toolman->name)
+                ->mountAction(TestAction::make('detailItems')->table($loan->fresh()))
+                ->assertMountedActionModalSee('Dicek Kembali Oleh:')
+                ->assertMountedActionModalSee($toolman->name);
         } finally {
             if ($loan) {
                 foreach (DamageTicket::where('loan_id', $loan->id)->get() as $t) {
@@ -367,6 +377,7 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
             ]);
 
             $this->assertSame(Loan::STATUS_ACTIVE, $loan->fresh()->status);
+            $this->assertSame($kkk->name, $loan->fresh()->returnCheckerName());
             $this->assertSame(AssetItem::STATUS_AVAILABLE, $u1->fresh()->status);
             $this->assertSame('rusak', $u1->fresh()->kondisi);
             $this->assertTrue(DamageTicket::where('loan_return_id', $pending2->id)->where('asset_item_id', $u1->id)->exists());
@@ -387,6 +398,18 @@ class Phase3BReturnVerificationAndTicketsTest extends TestCase
             $this->assertSame(Loan::STATUS_RETURNED, $loan->fresh()->status);
             $this->assertSame(AssetItem::STATUS_AVAILABLE, $u2->fresh()->status);
             $this->assertSame($toolman->id, $loan->fresh()->verified_by);
+            $this->assertSame($toolman->name, $loan->fresh()->returnCheckerName());
+
+            $this->flushSession();
+            $this->actingAs($toolman);
+            Livewire::test(ListLoans::class)
+                ->filterTable('status', Loan::STATUS_RETURNED)
+                ->assertSee('Cek: '.$toolman->name)
+                ->mountAction(TestAction::make('detailItems')->table($loan->fresh()))
+                ->assertMountedActionModalSee('Dicek Kembali Oleh:')
+                ->assertMountedActionModalSee('Cek: '.$kkk->name)
+                ->assertMountedActionModalSee('Cek: '.$toolman->name)
+                ->assertMountedActionModalSee('Ditolak: '.$toolman->name);
         } finally {
             foreach ($storedPhotos as $p) {
                 Storage::disk('local')->delete($p);

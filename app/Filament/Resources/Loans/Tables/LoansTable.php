@@ -112,19 +112,28 @@ class LoansTable
                         if ($progress = $record->returnProgressLabel()) {
                             return $progress;
                         }
+
+                        $parts = [];
                         if ($record->approved_at && $record->approver) {
-                            return 'ACC: '.$record->approver->name;
+                            $parts[] = 'ACC: '.$record->approver->name;
+                        }
+                        if ($record->status === Loan::STATUS_RETURNED && ($checker = $record->returnCheckerName())) {
+                            $parts[] = 'Cek: '.$checker;
                         }
 
-                        return null;
+                        return $parts !== [] ? implode(' · ', $parts) : null;
                     }),
 
                 TextColumn::make('returned_by')
                     ->label(__('loans.col_returned_by'))
-                    ->description(fn (Loan $record) => trim(
-                        ($record->return_relation === 'wakil' ? __('loans.relation_proxy') : __('loans.relation_self'))
-                        .($record->received_by ? __('loans.received_by_suffix', ['name' => $record->received_by]) : '')
-                    ))
+                    ->description(function (Loan $record): string {
+                        $checker = $record->returnCheckerName();
+
+                        return trim(
+                            ($record->return_relation === 'wakil' ? __('loans.relation_proxy') : __('loans.relation_self'))
+                            .($checker ? __('loans.received_by_suffix', ['name' => $checker]) : '')
+                        );
+                    })
                     ->placeholder('-')
                     ->toggleable(isToggledHiddenByDefault: true),
 
@@ -189,7 +198,7 @@ class LoansTable
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('Tutup')
                     ->modalContent(function (Loan $record): HtmlString {
-                        $record->loadMissing(['items.sourceKit', 'approver', 'returns.verifier']);
+                        $record->loadMissing(['items.sourceKit', 'approver', 'verifier', 'returns.verifier']);
                         $rows = '';
                         foreach ($record->items as $li) {
                             $typeBadge = $li->isBulk() ? 'Wadah Massal' : 'Unit Satuan';
@@ -217,11 +226,23 @@ class LoansTable
                                 $photoLink = $ret->photo_path
                                     ? ' · <a href="'.e(route('files.loan-returns.photo', $ret)).'" target="_blank" style="color:#d97706;text-decoration:underline;">Lihat Foto</a>'
                                     : '';
+                                $checkerTxt = $ret->verifier
+                                    ? ($ret->status === LoanReturn::STATUS_REJECTED
+                                        ? ' · Ditolak: '.e($ret->verifier->name)
+                                        : ' · Cek: '.e($ret->verifier->name))
+                                    : '';
                                 $noteTxt = $ret->verification_note ? ' — <em>'.e($ret->verification_note).'</em>' : '';
-                                $returnsHtml .= '<li style="margin-bottom:4px;"><strong>'.e($ret->statusLabel()).'</strong> · '.e($ret->returned_by).' ('.$ret->totalItemsQty().' pcs · '.e($ret->submitted_at?->format('d M H:i')).')'.$photoLink.$noteTxt.'</li>';
+                                $returnsHtml .= '<li style="margin-bottom:4px;"><strong>'.e($ret->statusLabel()).'</strong> · '.e($ret->returned_by).' ('.$ret->totalItemsQty().' pcs · '.e($ret->submitted_at?->format('d M H:i')).')'.$checkerTxt.$photoLink.$noteTxt.'</li>';
                             }
                             $returnsHtml .= '</ul></div>';
                         }
+
+                        $checkerName = $record->returnCheckerName();
+                        $checkerLine = $checkerName
+                            ? '<div><strong>Dicek Kembali Oleh:</strong> '.e($checkerName)
+                                .($record->verified_at ? ' ('.e($record->verified_at->format('d M Y H:i')).')' : '')
+                                .'</div>'
+                            : '';
 
                         $meta = '<div style="margin-bottom:10px;font-size:13px;line-height:1.55;">'
                             .'<div><strong>Peminjam:</strong> '.e($record->borrower_name).' ('.e($record->group).')</div>'
@@ -230,6 +251,7 @@ class LoansTable
                             .($record->usage_location ? '<div><strong>Lokasi Pemakaian:</strong> '.e($record->usage_location).'</div>' : '')
                             .($record->purpose ? '<div><strong>Keperluan:</strong> '.e($record->purpose).'</div>' : '')
                             .($record->approver ? '<div><strong>Diproses ACC Oleh:</strong> '.e($record->approver->name).'</div>' : '')
+                            .$checkerLine
                             .($record->rejected_reason ? '<div style="color:#dc2626;"><strong>Alasan Penolakan:</strong> '.e($record->rejected_reason).'</div>' : '')
                             .'</div>';
 

@@ -154,6 +154,45 @@ class Loan extends Model
         return null;
     }
 
+    /**
+     * Nama petugas yang mengecek/memverifikasi/menerima pengembalian.
+     */
+    public function returnCheckerName(): ?string
+    {
+        $verifierName = $this->relationLoaded('verifier')
+            ? $this->verifier?->name
+            : ($this->verified_by ? $this->verifier()->value('name') : null);
+
+        if (filled($verifierName)) {
+            return (string) $verifierName;
+        }
+
+        $receivedBy = trim((string) ($this->received_by ?? ''));
+        if ($receivedBy !== '') {
+            return $receivedBy;
+        }
+
+        $returns = $this->relationLoaded('returns')
+            ? $this->returns
+            : $this->returns()->with('verifier')->get();
+
+        foreach ($returns as $ret) {
+            if ($ret->status !== LoanReturn::STATUS_VERIFIED) {
+                continue;
+            }
+
+            $name = $ret->relationLoaded('verifier')
+                ? $ret->verifier?->name
+                : ($ret->verified_by ? $ret->verifier()->value('name') : null);
+
+            if (filled($name)) {
+                return (string) $name;
+            }
+        }
+
+        return null;
+    }
+
     public function isLongTerm(): bool
     {
         return ($this->loan_type ?? self::TYPE_DAILY) === self::TYPE_LONG_TERM;
