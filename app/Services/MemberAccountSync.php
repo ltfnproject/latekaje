@@ -281,15 +281,17 @@ class MemberAccountSync
 
     /**
      * Create or update a borrower login account for a Member using DDMMYYYY default password.
-     * Existing user passwords are preserved unless $explicitPassword is provided or $resetExistingPassword is true.
+     * Existing user passwords are preserved unless $explicitPassword is provided, $resetExistingPassword is true,
+     * or $syncPendingInitialPassword is true while the user still has must_change_password = true.
      */
     public static function provisionAccountForMember(
         Member $member,
         ?string $explicitPassword = null,
         bool $forcePasswordChange = true,
         bool $resetExistingPassword = false,
+        bool $syncPendingInitialPassword = false,
     ): User {
-        return self::withoutSync(function () use ($member, $explicitPassword, $forcePasswordChange, $resetExistingPassword): User {
+        return self::withoutSync(function () use ($member, $explicitPassword, $forcePasswordChange, $resetExistingPassword, $syncPendingInitialPassword): User {
             $code = filled($member->code) ? trim((string) $member->code) : null;
 
             $user = User::query()
@@ -316,12 +318,18 @@ class MemberAccountSync
                     $updates['code'] = $code;
                 }
 
-                if (filled($explicitPassword) || $resetExistingPassword) {
+                $shouldSyncPending = $syncPendingInitialPassword
+                    && (bool) $user->must_change_password
+                    && $member->birth_date !== null;
+
+                if (filled($explicitPassword) || $resetExistingPassword || $shouldSyncPending) {
                     $updates['password'] = $initialPassword;
                     $updates['must_change_password'] = $forcePasswordChange;
+                    $user->keepMustChangePassword = $forcePasswordChange;
                 }
 
                 $user->forceFill($updates)->save();
+                $user->keepMustChangePassword = false;
 
                 return $user;
             }

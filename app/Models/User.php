@@ -34,6 +34,12 @@ class User extends Authenticatable implements FilamentUser
 
     protected $hidden = ['password', 'remember_token'];
 
+    /**
+     * Penanda sementara agar reset password awal oleh admin/importer tetap mempertahankan must_change_password = true
+     * meskipun nilai sebelumnya sudah true (sehingga tidak dianggap dirty oleh Eloquent).
+     */
+    public bool $keepMustChangePassword = false;
+
     protected function casts(): array
     {
         return [
@@ -48,7 +54,7 @@ class User extends Authenticatable implements FilamentUser
     protected static function booted(): void
     {
         static::updating(function (User $user): void {
-            if ($user->isDirty('password') && ! $user->isDirty('must_change_password')) {
+            if ($user->isDirty('password') && ! $user->isDirty('must_change_password') && ! $user->keepMustChangePassword) {
                 $user->must_change_password = false;
             }
         });

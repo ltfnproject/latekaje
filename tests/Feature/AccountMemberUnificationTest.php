@@ -309,4 +309,78 @@ class AccountMemberUnificationTest extends TestCase
             $legacyMember->delete();
         }
     }
+
+    public function test_member_importer_parses_indonesian_dates_syncs_pending_password_and_supports_bulk_reset(): void
+    {
+        // 1. Parsing tanggal lahir (Indonesia, slash, dash, compact, US anti-overflow, serial Excel)
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('29 Maret 2009'));
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('29/03/2009'));
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('29-03-2009'));
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('29.03.2009'));
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('29032009'));
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('03/29/2009'));
+        $this->assertSame('2009-03-29', \App\Filament\Imports\MemberImporter::parseBirthDate('39901'));
+        $this->assertSame('2008-08-17', \App\Filament\Imports\MemberImporter::parseBirthDate('17 Agustus 2008'));
+        $this->assertSame('2008-08-17', \App\Filament\Imports\MemberImporter::parseBirthDate('17 Agt 2008'));
+        $this->assertSame('2009-05-14', \App\Filament\Imports\MemberImporter::parseBirthDate('14 Mei 2009'));
+        $this->assertSame('2008-12-05', \App\Filament\Imports\MemberImporter::parseBirthDate('5 Desember 2008'));
+        $this->assertSame('2008-11-10', \App\Filament\Imports\MemberImporter::parseBirthDate('10 Nop 2008'));
+
+        // 2. Smart re-import: akun awal tanpa DOB (fallback NIS) -> re-import dengan DOB menyelaraskan password ke DDMMYYYY selama must_change_password=true
+        $member = Member::updateOrCreate(
+            ['code' => 'DOBFIX24313190'],
+            [
+                'name' => 'Siswa Uji DOB Reimport',
+                'group' => 'XII TJKT A',
+                'member_type' => Member::TYPE_STUDENT,
+                'birth_date' => null,
+                'aktif' => true,
+            ],
+        );
+
+        $user = null;
+        $kkk = User::updateOrCreate(
+            ['email' => 'dob-reset-kkk@latekaje.test'],
+            ['name' => 'KKK Bulk Reset', 'password' => 'secret1234', 'role' => 'admin', 'is_active' => true, 'must_change_password' => false],
+        );
+
+        try {
+            $user = MemberAccountSync::provisionAccountForMember($member);
+            $this->assertTrue(Hash::check('DOBFIX24313190', $user->password));
+            $this->assertTrue($user->must_change_password);
+
+            // Re-import dengan tanggal lahir 29 Maret 2009 -> otomatis selaraskan password ke 29032009!
+            $member->update(['birth_date' => '2009-03-29']);
+            MemberAccountSync::provisionAccountForMember($member, syncPendingInitialPassword: true);
+            $user->refresh();
+            $this->assertTrue(Hash::check('29032009', $user->password), 'Re-import dengan DOB valid wajib menyelaraskan password akun yang belum ganti password');
+            $this->assertTrue($user->must_change_password);
+
+            // Jika siswa sudah ganti password pribadi (must_change_password=false), re-import tidak boleh menimpa!
+            $user->update(['password' => 'RahasiaSiswa#2026']);
+            $user->refresh();
+            $this->assertFalse($user->must_change_password);
+
+            MemberAccountSync::provisionAccountForMember($member, syncPendingInitialPassword: true);
+            $user->refresh();
+            $this->assertTrue(Hash::check('RahasiaSiswa#2026', $user->password), 'Password pribadi siswa tidak boleh tertimpa saat re-import');
+
+            // 3. Bulk Action Reset Password Awal Massal di ListUsers -> reset ke 29032009 & lewati akun KKK
+            $this->actingAs($kkk);
+            Livewire::test(ListUsers::class)
+                ->callTableBulkAction('bulkResetPasswordAwal', [$user, $kkk])
+                ->assertNotified('1 akun direset ke password awal');
+
+            $user->refresh();
+            $kkk->refresh();
+            $this->assertTrue(Hash::check('29032009', $user->password));
+            $this->assertTrue($user->must_change_password);
+            $this->assertTrue(Hash::check('secret1234', $kkk->password), 'Akun KKK tidak boleh ikut ter-reset oleh bulk reset peminjam');
+        } finally {
+            \App\Models\ActivityLog::where('user_id', $kkk->id)->where('action', 'member.bulk_password_reset')->delete();
+            $user?->delete();
+            $member->delete();
+            $kkk->delete();
+        }
+    }
 }

@@ -119,7 +119,11 @@ class MemberResource extends Resource
 
             DatePicker::make('birth_date')
                 ->label(__('members.birth_date_label'))
+                ->native(false)
                 ->displayFormat('d/m/Y')
+                ->format('Y-m-d')
+                ->placeholder('dd/mm/yyyy')
+                ->closeOnDateSelection()
                 ->maxDate(now())
                 ->helperText(__('members.birth_date_helper')),
 

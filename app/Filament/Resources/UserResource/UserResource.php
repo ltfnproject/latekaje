@@ -252,7 +252,11 @@ class UserResource extends Resource
 
                     DatePicker::make('member_birth_date')
                         ->label(__('members.birth_date_label'))
+                        ->native(false)
                         ->displayFormat('d/m/Y')
+                        ->format('Y-m-d')
+                        ->placeholder('dd/mm/yyyy')
+                        ->closeOnDateSelection()
                         ->maxDate(now())
                         ->live()
                         ->helperText(__('members.birth_date_helper'))
@@ -479,10 +483,12 @@ class UserResource extends Resource
                                 return;
                             }
 
+                            $record->keepMustChangePassword = true;
                             $record->update([
                                 'password' => $initialPassword,
                                 'must_change_password' => true,
                             ]);
+                            $record->keepMustChangePassword = false;
 
                             ActivityLogger::log(
                                 'member.password_reset',
@@ -580,6 +586,65 @@ class UserResource extends Resource
                             Notification::make()
                                 ->title("{$updated} akun dipindahkan ke {$targetGroup}")
                                 ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('bulkResetPasswordAwal')
+                        ->label('Reset Password Awal Massal')
+                        ->icon('heroicon-o-key')
+                        ->color('warning')
+                        ->requiresConfirmation()
+                        ->modalHeading('Reset Password Awal (DDMMYYYY / ID) Secara Massal?')
+                        ->modalDescription('Seluruh akun Peminjam / Admin Prakerin yang dipilih akan direset passwordnya ke tanggal lahir (DDMMYYYY) atau NIS/NIP bila tanggal lahir kosong, dan wajib mengganti password saat login berikutnya. Akun Super Admin, KKK, & Toolman dilewati otomatis.')
+                        ->action(function (Collection $records): void {
+                            $actor = auth()->user();
+                            $resetCount = 0;
+                            $skippedCount = 0;
+
+                            foreach ($records as $user) {
+                                if (! $user instanceof User || ! $actor?->can('update', $user)) {
+                                    $skippedCount++;
+                                    continue;
+                                }
+
+                                if (! in_array($user->role, ['users', 'assistant'], true)) {
+                                    $skippedCount++;
+                                    continue;
+                                }
+
+                                $member = $user->resolvedMember();
+                                $initialPassword = $member?->defaultInitialPassword() ?: trim((string) ($user->code ?? ''));
+
+                                if ($initialPassword === '') {
+                                    $skippedCount++;
+                                    continue;
+                                }
+
+                                $user->keepMustChangePassword = true;
+                                $user->update([
+                                    'password' => $initialPassword,
+                                    'must_change_password' => true,
+                                ]);
+                                $user->keepMustChangePassword = false;
+                                $resetCount++;
+                            }
+
+                            if ($resetCount > 0) {
+                                ActivityLogger::log(
+                                    'member.bulk_password_reset',
+                                    "Mereset password awal (DDMMYYYY / ID) untuk {$resetCount} akun peminjam secara massal",
+                                    null,
+                                    ['reset_count' => $resetCount, 'skipped_count' => $skippedCount],
+                                );
+                            }
+
+                            Notification::make()
+                                ->title("{$resetCount} akun direset ke password awal")
+                                ->body($skippedCount > 0
+                                    ? "Password awal memakai tanggal lahir (DDMMYYYY) atau NIS/NIP. {$skippedCount} akun dilewati (non-peminjam atau belum punya ID/tanggal lahir)."
+                                    : 'Password awal memakai tanggal lahir (DDMMYYYY) atau NIS/NIP, wajib ganti saat login.')
+                                ->{ $resetCount > 0 ? 'success' : 'warning' }()
                                 ->send();
                         })
                         ->deselectRecordsAfterCompletion(),
