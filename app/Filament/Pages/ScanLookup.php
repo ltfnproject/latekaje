@@ -298,7 +298,12 @@ class ScanLookup extends Page
             'tickets' => $openTickets,
             'financials' => $financials,
             'borrow_url' => $canBorrowNow ? LoanResource::getUrl('create').'?scan='.urlencode($unit->nomor_seri_atau_qr) : null,
-            'edit_url' => ($isStaffOrAbove && $user?->can('update', $unit)) ? AssetItemResource::getUrl('edit', ['record' => $unit]) : null,
+            'edit_url' => ($isStaffOrAbove && $user?->can('update', $unit))
+                ? AssetItemResource::getUrl('edit', [
+                    'record' => $unit,
+                    'return_to' => $this->scanLookupReturnPath($unit->nomor_seri_atau_qr),
+                ])
+                : null,
             'print_url' => $canPrintQr ? route('print.qr', ['ids' => $unit->id]) : null,
         ];
     }
@@ -357,7 +362,12 @@ class ScanLookup extends Page
             'storage_spot' => $kit->storage_spot,
             'members' => $members,
             'borrow_url' => ($canBorrow && $allReady) ? LoanResource::getUrl('create').'?scan='.urlencode($kit->code) : null,
-            'edit_url' => ($isStaffOrAbove && auth()->user()?->can('update', $kit)) ? KitResource::getUrl('edit', ['record' => $kit]) : null,
+            'edit_url' => ($isStaffOrAbove && auth()->user()?->can('update', $kit))
+                ? KitResource::getUrl('edit', [
+                    'record' => $kit,
+                    'return_to' => $this->scanLookupReturnPath($kit->code),
+                ])
+                : null,
             'print_url' => $canPrintQr ? route('print.qr', ['type' => 'kit', 'ids' => $kit->id, 'preset' => 'medium_24']) : null,
         ];
     }
@@ -384,9 +394,23 @@ class ScanLookup extends Page
             'total_qty' => (int) $bulk->total_qty,
             'notes' => $bulk->notes,
             'borrow_url' => ($canBorrow && $bulk->available_qty > 0) ? LoanResource::getUrl('create').'?scan='.urlencode($bulk->container_qr) : null,
-            'edit_url' => ($isStaffOrAbove && auth()->user()?->can('update', $bulk)) ? BulkStockResource::getUrl('edit', ['record' => $bulk]) : null,
+            'edit_url' => ($isStaffOrAbove && auth()->user()?->can('update', $bulk))
+                ? BulkStockResource::getUrl('edit', [
+                    'record' => $bulk,
+                    'return_to' => $this->scanLookupReturnPath($bulk->container_qr),
+                ])
+                : null,
             'print_url' => $canPrintQr ? route('print.qr', ['type' => 'bulk', 'ids' => $bulk->id, 'preset' => 'medium_24']) : null,
         ];
+    }
+
+    private function scanLookupReturnPath(string $code): string
+    {
+        $url = static::getUrl(['code' => $code]);
+        $path = '/'.ltrim((string) parse_url($url, PHP_URL_PATH), '/');
+        $query = (string) parse_url($url, PHP_URL_QUERY);
+
+        return $path.($query !== '' ? '?'.$query : '');
     }
 
     /**

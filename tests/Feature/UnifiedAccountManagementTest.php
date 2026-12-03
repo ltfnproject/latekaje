@@ -3,6 +3,12 @@
 namespace Tests\Feature;
 
 use App\Filament\Pages\ScanLookup;
+use App\Filament\Resources\AssetItems\AssetItemResource;
+use App\Filament\Resources\AssetItems\Pages\EditAssetItem;
+use App\Filament\Resources\BulkStocks\BulkStockResource;
+use App\Filament\Resources\BulkStocks\Pages\EditBulkStock;
+use App\Filament\Resources\Kits\KitResource;
+use App\Filament\Resources\Kits\Pages\EditKit;
 use App\Filament\Resources\Loans\Pages\CreateLoan;
 use App\Filament\Resources\Members\MemberResource;
 use App\Filament\Resources\UserResource\Pages\CreateUser;
@@ -531,6 +537,163 @@ class UnifiedAccountManagementTest extends TestCase
             $borrowerA->delete();
             $memberA->delete();
             $memberB->delete();
+            $kkk->delete();
+        }
+    }
+
+    public function test_edit_pages_redirect_back_to_scan_lookup_or_originating_index_safely(): void
+    {
+        $kkk = User::updateOrCreate(
+            ['email' => 'uam-redir-kkk@smkw9jepara.sch.id'],
+            ['name' => 'KKK Redirect Uji', 'password' => 'secret1234', 'role' => 'admin', 'is_active' => true, 'must_change_password' => false],
+        );
+
+        $gudang = Location::where('key', 'gudang')->firstOrFail();
+        $iotCat = AssetCategory::where('code', 'IOT')->firstOrFail();
+        $kblCat = AssetCategory::where('code', 'KBL')->firstOrFail();
+
+        $sensorAsset = Asset::create([
+            'category_id' => $iotCat->id,
+            'nama_alat' => 'ESP32 Redirect Uji',
+            'spesifikasi' => 'WiFi + BLE',
+            'tracking_mode' => Asset::MODE_SERIALIZED,
+        ]);
+        $cableAsset = Asset::create([
+            'category_id' => $kblCat->id,
+            'nama_alat' => 'Patchcord Redirect Uji',
+            'spesifikasi' => 'Cat6 1m',
+            'tracking_mode' => Asset::MODE_BULK_RETURNABLE,
+        ]);
+
+        $unit = AssetItem::create([
+            'asset_id' => $sensorAsset->id,
+            'nomor_seri_atau_qr' => 'TJKT-IOT-8811',
+            'kondisi' => 'baik',
+            'status' => AssetItem::STATUS_AVAILABLE,
+            'location_id' => $gudang->id,
+            'storage_spot' => 'Rak Awal',
+        ]);
+        $bulk = BulkStock::create([
+            'asset_id' => $cableAsset->id,
+            'container_qr' => 'TJKT-KBL-8811',
+            'label' => 'Box Redirect Awal',
+            'location_id' => $gudang->id,
+            'total_qty' => 5,
+            'available_qty' => 5,
+            'borrowed_qty' => 0,
+            'damaged_qty' => 0,
+            'storage_spot' => 'Rak KBL 1',
+        ]);
+        $kit = Kit::create([
+            'code' => 'TJKT-KIT-8811',
+            'name' => 'Kit Redirect Awal',
+            'location_id' => $gudang->id,
+            'storage_spot' => 'Box Kit 1',
+            'is_active' => true,
+        ]);
+
+        try {
+            $this->actingAs($kkk);
+
+            // 1. ScanLookup menyertakan ?return_to= menuju /admin/scan-lookup?code=... untuk Unit, Wadah Massal, & Kit
+            $unitLookup = Livewire::test(ScanLookup::class)->call('lookupCode', $unit->nomor_seri_atau_qr);
+            $unitEditUrl = (string) ($unitLookup->get('result')['edit_url'] ?? '');
+            $this->assertStringContainsString('return_to=', $unitEditUrl);
+            $this->assertStringContainsString(urlencode('/admin/scan-lookup?code=TJKT-IOT-8811'), $unitEditUrl);
+
+            $bulkLookup = Livewire::test(ScanLookup::class)->call('lookupCode', $bulk->container_qr);
+            $bulkEditUrl = (string) ($bulkLookup->get('result')['edit_url'] ?? '');
+            $this->assertStringContainsString('return_to=', $bulkEditUrl);
+            $this->assertStringContainsString(urlencode('/admin/scan-lookup?code=TJKT-KBL-8811'), $bulkEditUrl);
+
+            $kitLookup = Livewire::test(ScanLookup::class)->call('lookupCode', $kit->code);
+            $kitEditUrl = (string) ($kitLookup->get('result')['edit_url'] ?? '');
+            $this->assertStringContainsString('return_to=', $kitEditUrl);
+            $this->assertStringContainsString(urlencode('/admin/scan-lookup?code=TJKT-KIT-8811'), $kitEditUrl);
+
+            // 2. Edit Unit dari ScanLookup (termasuk jika kode QR diubah) -> kembali ke /admin/scan-lookup?code=<KODE_BARU>
+            Livewire::withQueryParams(['return_to' => '/admin/scan-lookup?code=TJKT-IOT-8811'])
+                ->test(EditAssetItem::class, ['record' => $unit->id])
+                ->fillForm([
+                    'nomor_seri_atau_qr' => 'TJKT-IOT-8812',
+                    'storage_spot' => 'Rak Baru B2',
+                ])
+                ->call('save')
+                ->assertHasNoFormErrors()
+                ->assertRedirect(ScanLookup::getUrl(['code' => 'TJKT-IOT-8812']));
+
+            // Saat kembali ke /admin/scan-lookup?code=TJKT-IOT-8812, hasil terbaru langsung tampil & field scan kosong siap scan berikutnya
+            Livewire::withQueryParams(['code' => 'TJKT-IOT-8812'])
+                ->test(ScanLookup::class)
+                ->assertSet('codeInput', '')
+                ->assertSee('Rak Baru B2')
+                ->assertSee('TJKT-IOT-8812');
+
+            // 3. Edit Unit langsung dari daftar /admin/asset-items (dengan Referer & filter) -> kembali ke /admin/asset-items tersebut
+            $assetItemsFilteredUrl = AssetItemResource::getUrl('index').'?tableSearch=ESP32';
+            $this->from($assetItemsFilteredUrl);
+            Livewire::withQueryParams([])
+                ->test(EditAssetItem::class, ['record' => $unit->id])
+                ->fillForm(['storage_spot' => 'Rak Dari Index'])
+                ->call('save')
+                ->assertHasNoFormErrors()
+                ->assertRedirect($assetItemsFilteredUrl);
+
+            // 4. Edit Wadah Massal & Kit dari ScanLookup -> kembali ke ScanLookup?code=..., sedangkan dari index -> kembali ke index masing-masing
+            Livewire::withQueryParams(['return_to' => '/admin/scan-lookup?code=TJKT-KBL-8811'])
+                ->test(EditBulkStock::class, ['record' => $bulk->id])
+                ->fillForm(['storage_spot' => 'Rak KBL Baru'])
+                ->call('save')
+                ->assertHasNoFormErrors()
+                ->assertRedirect(ScanLookup::getUrl(['code' => 'TJKT-KBL-8811']));
+
+            $this->from(BulkStockResource::getUrl('index'));
+            Livewire::withQueryParams([])
+                ->test(EditBulkStock::class, ['record' => $bulk->id])
+                ->fillForm(['storage_spot' => 'Rak KBL Index'])
+                ->call('save')
+                ->assertHasNoFormErrors()
+                ->assertRedirect(BulkStockResource::getUrl('index'));
+
+            Livewire::withQueryParams(['return_to' => '/admin/scan-lookup?code=TJKT-KIT-8811'])
+                ->test(EditKit::class, ['record' => $kit->id])
+                ->fillForm(['storage_spot' => 'Box Kit Baru'])
+                ->call('save')
+                ->assertHasNoFormErrors()
+                ->assertRedirect(ScanLookup::getUrl(['code' => 'TJKT-KIT-8811']));
+
+            $this->from(KitResource::getUrl('index'));
+            Livewire::withQueryParams([])
+                ->test(EditKit::class, ['record' => $kit->id])
+                ->fillForm(['storage_spot' => 'Box Kit Index'])
+                ->call('save')
+                ->assertHasNoFormErrors()
+                ->assertRedirect(KitResource::getUrl('index'));
+
+            // 5. Keamanan: tolak Open-Redirect eksternal, /admin/login, dan self-loop halaman edit -> fallback aman ke index
+            foreach ([
+                'https://evil.example/admin/scan-lookup',
+                '//evil.example/admin/scan-lookup',
+                '/admin/login',
+                parse_url(AssetItemResource::getUrl('edit', ['record' => $unit]), PHP_URL_PATH),
+            ] as $malicious) {
+                $this->from('https://evil.example/phish');
+                Livewire::withQueryParams(['return_to' => $malicious])
+                    ->test(EditAssetItem::class, ['record' => $unit->id])
+                    ->fillForm(['storage_spot' => 'Rak Aman'])
+                    ->call('save')
+                    ->assertHasNoFormErrors()
+                    ->assertRedirect(AssetItemResource::getUrl('index'));
+            }
+        } finally {
+            ActivityLog::where('subject_type', 'Kit')->where('subject_id', $kit->id)->delete();
+            ActivityLog::where('subject_type', 'AssetItem')->where('subject_id', $unit->id)->delete();
+            ActivityLog::where('subject_type', 'BulkStock')->where('subject_id', $bulk->id)->delete();
+            $kit->delete();
+            $bulk->delete();
+            $unit->delete();
+            $sensorAsset->delete();
+            $cableAsset->delete();
             $kkk->delete();
         }
     }

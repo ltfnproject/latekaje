@@ -2,12 +2,15 @@
 
 namespace App\Filament\Resources\AssetItems\Pages;
 
+use App\Filament\Concerns\RedirectsToPreviousPage;
 use App\Filament\Resources\AssetItems\AssetItemResource;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
 
 class EditAssetItem extends EditRecord
 {
+    use RedirectsToPreviousPage;
+
     protected static string $resource = AssetItemResource::class;
 
     protected function mutateFormDataBeforeSave(array $data): array
@@ -27,8 +30,8 @@ class EditAssetItem extends EditRecord
         ];
     }
 
-    protected function getRedirectUrl(): string
+    protected function getScanLookupCode(): ?string
     {
-        return $this->getResource()::getUrl('index');
+        return $this->getRecord()->nomor_seri_atau_qr;
     }
 }

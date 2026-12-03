@@ -33,6 +33,16 @@
                 window.addEventListener('lk-lookup-refocus', () => {
                     this.refocusInput();
                 });
+
+                // Pastikan saat halaman terbuka (termasuk kembali dari halaman Edit via ?code=...),
+                // kolom scan desktop kosong & fokus agar langsung siap memindai barang berikutnya.
+                this.$nextTick(() => this.refocusInput());
+                setTimeout(() => {
+                    const active = document.activeElement;
+                    if (!active || active === document.body) {
+                        this.refocusInput();
+                    }
+                }, 250);
             }
         }"
     >
