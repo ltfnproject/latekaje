@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\InventoryReportController;
 use App\Http\Controllers\PrintQrController;
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Middleware\EnsureUserIsActive;
@@ -34,6 +35,15 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function (): void 
     Route::get('/files/procurements/{procurement}/photos/{index}', [PrivateFileController::class, 'procurementPhoto'])
         ->whereNumber('index')
         ->name('files.procurements.photo');
+
+    Route::get('/reports/kir/print', [InventoryReportController::class, 'printKir'])
+        ->name('reports.kir.print');
+    Route::get('/reports/global/print', [InventoryReportController::class, 'printGlobal'])
+        ->name('reports.global.print');
+    Route::get('/reports/operations/print', [InventoryReportController::class, 'printOperations'])
+        ->name('reports.operations.print');
+    Route::get('/reports/export-excel', [InventoryReportController::class, 'exportExcel'])
+        ->name('reports.export-excel');
 });
 
 Route::redirect('/login', '/admin/login')->name('login');

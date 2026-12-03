@@ -31,6 +31,8 @@ return [
     'nav_students' => 'Students',
     'nav_settings' => 'Settings',
     'nav_about' => 'About App',
+    'nav_inventory_reports' => 'Reports & Global Recap',
+    'nav_kir_reports' => 'Room KIR & Operational Recap',
     'nav_location_data' => 'Data per Location',
     'nav_activity_logs' => 'Activity Logs',
     'nav_operational_logs' => 'Operational Logs',

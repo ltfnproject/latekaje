@@ -31,6 +31,8 @@ return [
     'nav_students' => 'Siswa',
     'nav_settings' => 'Setting',
     'nav_about' => 'Tentang Aplikasi',
+    'nav_inventory_reports' => 'Laporan & Rekap Global',
+    'nav_kir_reports' => 'KIR & Rekap Operasional',
     'nav_location_data' => 'Data per Lokasi',
     'nav_activity_logs' => 'Log Aktivitas',
     'nav_operational_logs' => 'Log Operasional',
