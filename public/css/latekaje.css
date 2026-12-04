@@ -894,6 +894,28 @@
     color: var(--lk-text-muted);
     font-weight: 600;
 }
+.lk-tech-note {
+    margin-top: 0.8rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.65rem;
+    background: var(--lk-surface-alt);
+    border: 1px solid var(--lk-border-subtle);
+    border-left: 3px solid var(--lk-primary);
+    color: var(--lk-text);
+}
+.lk-tech-note-label {
+    display: block;
+    font-size: 0.73rem;
+    font-weight: 700;
+    color: var(--lk-text-muted);
+    margin-bottom: 0.3rem;
+}
+.lk-tech-note-body {
+    font-size: 0.85rem;
+    line-height: 1.55;
+    color: var(--lk-text);
+    word-break: break-word;
+}
 
 /* 9. Dashboard Peminjam (Siswa / Guru / Karyawan — Mobile-First Light & Dark Mode) */
 .lk-pill-neutral {

@@ -62,6 +62,52 @@ class CreateAssetItem extends CreateRecord
             ]);
         }
 
+        // Info Teknis Tambahan (Opsional) — default mati
+        $incomingSpecs = is_array($data['extra_specs'] ?? null) ? $data['extra_specs'] : [];
+        $extraEnabled = (bool) ($incomingSpecs['enabled'] ?? false);
+
+        if ($extraEnabled) {
+            $allowedKeys = array_keys(AssetItem::optionalSpecFields());
+            $activeFields = array_values(array_intersect(
+                $allowedKeys,
+                array_map('strval', is_array($incomingSpecs['active_fields'] ?? null) ? $incomingSpecs['active_fields'] : [])
+            ));
+            $technicalNote = filled($incomingSpecs[AssetItem::EXTRA_FIELD_TECHNICAL_NOTE] ?? null)
+                ? trim((string) $incomingSpecs[AssetItem::EXTRA_FIELD_TECHNICAL_NOTE])
+                : null;
+
+            if ($units->count() === 1) {
+                $normalizedMac = in_array(AssetItem::EXTRA_FIELD_MAC, $activeFields, true)
+                    ? AssetItem::normalizeMacAddress(is_string($data['mac_address'] ?? null) ? $data['mac_address'] : null)
+                    : null;
+
+                $units->first()->update([
+                    'mac_address' => $normalizedMac,
+                    'extra_specs' => [
+                        'enabled' => true,
+                        'active_fields' => $activeFields,
+                        AssetItem::EXTRA_FIELD_TECHNICAL_NOTE => $technicalNote,
+                    ],
+                ]);
+            } else {
+                // Pembuatan massal (> 1 unit): jangan duplikasi MAC Address ke banyak unit
+                $batchActiveFields = array_values(array_diff($activeFields, [AssetItem::EXTRA_FIELD_MAC]));
+
+                if ($batchActiveFields !== []) {
+                    foreach ($units as $unit) {
+                        $unit->update([
+                            'mac_address' => null,
+                            'extra_specs' => [
+                                'enabled' => true,
+                                'active_fields' => $batchActiveFields,
+                                AssetItem::EXTRA_FIELD_TECHNICAL_NOTE => $technicalNote,
+                            ],
+                        ]);
+                    }
+                }
+            }
+        }
+
         if ($units->count() > 1) {
             Notification::make()
                 ->title($units->count().' unit berhasil dibuat')

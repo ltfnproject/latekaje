@@ -89,16 +89,18 @@ class ScanLookup extends Page
         $canBorrow = (bool) $user?->can('create', Loan::class);
         $canPrintQr = (bool) ($user && Gate::allows('print', AssetItem::class));
 
-        // 1. Cek Unit Fisik (QR penuh, kode pendek stiker Micro 12x12mm tanpa TJKT-, atau S/N Pabrik)
+        // 1. Cek Unit Fisik (QR penuh, kode pendek stiker Micro 12x12mm tanpa TJKT-, S/N Pabrik, atau MAC Address aktif)
+        $unitRelations = [
+            'asset.category',
+            'location',
+            'parentItem.asset',
+            'installedComponents.asset',
+            'kitItem.kit',
+            'procurement.fundingSource',
+        ];
+
         $unit = AssetItem::query()
-            ->with([
-                'asset.category',
-                'location',
-                'parentItem.asset',
-                'installedComponents.asset',
-                'kitItem.kit',
-                'procurement.fundingSource',
-            ])
+            ->with($unitRelations)
             ->whereRaw('LOWER(nomor_seri_atau_qr) = ?', [$needle])
             ->orWhereRaw('LOWER(nomor_seri_atau_qr) = ?', [$prefixedNeedle])
             ->orWhere(function ($q) use ($needle): void {
@@ -106,6 +108,17 @@ class ScanLookup extends Page
                     ->whereRaw('LOWER(serial_number_pabrik) = ?', [$needle]);
             })
             ->first();
+
+        if (! $unit) {
+            $normalizedMac = AssetItem::normalizeMacAddress($raw);
+            if ($normalizedMac !== null) {
+                $unit = AssetItem::query()
+                    ->with($unitRelations)
+                    ->where('mac_address', $normalizedMac)
+                    ->get()
+                    ->first(fn (AssetItem $candidate): bool => $candidate->isExtraSpecActive(AssetItem::EXTRA_FIELD_MAC));
+            }
+        }
 
         if ($unit) {
             $this->result = $this->buildUnitResult($unit, $user, $isStaffOrAbove, $canViewFinancials, $canBorrow, $canPrintQr);
@@ -273,6 +286,7 @@ class ScanLookup extends Page
             'asset_code' => $unit->asset?->kode_aset ?? '-',
             'spec' => $unit->asset?->spesifikasi ?? '-',
             'factory_sn' => $unit->serial_number_pabrik,
+            'extra_specs' => $unit->activeExtraSpecs(),
             'status' => $unit->status,
             'status_label' => AssetItem::statusOptions()[$unit->status] ?? $unit->status,
             'kondisi' => $unit->kondisi,

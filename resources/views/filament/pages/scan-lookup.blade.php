@@ -52,7 +52,7 @@
                 <div>
                     <h2 class="lk-card-title">Scan QR atau Ketik Kode Alat</h2>
                     <p class="lk-card-sub">
-                        Cek cepat identitas, spesifikasi, lokasi rak, dan status ketersediaan <strong>Unit Satuan</strong> (termasuk kode pendek stiker 12×12mm seperti <code>IOT-0014</code>), <strong>Kit Custom</strong>, <strong>Wadah Massal</strong>, maupun <strong>Kode Aset</strong>.
+                        Cek cepat identitas, spesifikasi, lokasi rak, dan status ketersediaan <strong>Unit Satuan</strong> (termasuk kode pendek stiker 12×12mm seperti <code>IOT-0014</code>, <strong>S/N Pabrik</strong>, &amp; <strong>MAC Address</strong> aktif), <strong>Kit Custom</strong>, <strong>Wadah Massal</strong>, maupun <strong>Kode Aset</strong>.
                     </p>
                 </div>
                 @if ($result)
@@ -68,7 +68,7 @@
                     type="text"
                     wire:model="codeInput"
                     wire:keydown.enter.prevent="lookupCode"
-                    placeholder="Scan QR via USB Scanner atau ketik kode (cth: TJKT-NET-0001 / IOT-0014 / TJKT-KIT-0001) lalu Enter..."
+                    placeholder="Scan QR / S/N / MAC Address via USB Scanner atau ketik kode (cth: TJKT-NET-0001 / IOT-0014 / AA:BB:CC:DD:EE:FF) lalu Enter..."
                     autocomplete="off"
                     class="lk-input lk-input-lg"
                 />
@@ -160,6 +160,13 @@
                             <strong>{{ $result['factory_sn'] ?: '—' }}</strong>
                         </div>
 
+                        @if (! empty($result['extra_specs']['mac_address']))
+                            <div class="lk-about-meta-item">
+                                <span class="lk-about-meta-label">MAC Address</span>
+                                <strong><code class="lk-code-inline">{{ $result['extra_specs']['mac_address'] }}</code></strong>
+                            </div>
+                        @endif
+
                         @if ($result['kit'])
                             <div class="lk-about-meta-item">
                                 <span class="lk-about-meta-label">Anggota Kit Custom</span>
@@ -185,6 +192,13 @@
                             </div>
                         @endif
                     </div>
+
+                    @if (! empty($result['extra_specs']['technical_note']))
+                        <div class="lk-tech-note">
+                            <span class="lk-tech-note-label">Catatan Teknis Khusus Unit</span>
+                            <div class="lk-tech-note-body">{!! nl2br(e($result['extra_specs']['technical_note'])) !!}</div>
+                        </div>
+                    @endif
 
                     @if (! empty($result['installed_components']))
                         <div class="lk-alert lk-alert-info">

@@ -7,10 +7,13 @@ use App\Models\AssetItem;
 use App\Models\Location;
 use App\Services\AssetCodeGenerator;
 use Filament\Actions\Action;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
@@ -179,6 +182,53 @@ class AssetItemForm
                 })
                 ->visible(fn (?AssetItem $record): bool => $record !== null && $record->installedComponents()->exists())
                 ->columnSpanFull(),
+
+            Section::make('Info Teknis Tambahan (Opsional)')
+                ->compact()
+                ->columnSpanFull()
+                ->schema([
+                    Toggle::make('extra_specs.enabled')
+                        ->label('Aktifkan Info Teknis Tambahan')
+                        ->default(false)
+                        ->live()
+                        ->helperText('Secara default mati agar form ringkas. Jika mati, info teknis tidak ditampilkan di Cek Alat (Scan QR).'),
+
+                    CheckboxList::make('extra_specs.active_fields')
+                        ->label('Pilih Kolom yang Diaktifkan')
+                        ->options(AssetItem::optionalSpecFields())
+                        ->default([])
+                        ->columns(2)
+                        ->live()
+                        ->visible(fn (Get $get): bool => (bool) $get('extra_specs.enabled') === true),
+
+                    TextInput::make('mac_address')
+                        ->label('MAC Address')
+                        ->placeholder('cth: AA:BB:CC:DD:EE:FF atau scan barcode MAC')
+                        ->maxLength(32)
+                        ->helperText('Format AA:BB:CC:DD:EE:FF, AA-BB-CC-DD-EE-FF, aabb.ccdd.eeff, atau 12 digit hex polos otomatis dirapikan. MAC Address unik per 1 unit (tidak diduplikasi saat pembuatan massal > 1 unit).')
+                        ->rules([
+                            fn (): \Closure => function (string $attribute, mixed $value, \Closure $fail): void {
+                                if (blank($value)) {
+                                    return;
+                                }
+
+                                if (AssetItem::normalizeMacAddress((string) $value) === null) {
+                                    $fail('Format MAC Address tidak valid. Gunakan 12 karakter hex (cth: AA:BB:CC:DD:EE:FF, AA-BB-CC-DD-EE-FF, aabb.ccdd.eeff, atau AABBCCDDEEFF).');
+                                }
+                            },
+                        ])
+                        ->dehydrateStateUsing(fn (?string $state): ?string => AssetItem::normalizeMacAddress($state))
+                        ->visible(fn (Get $get): bool => (bool) $get('extra_specs.enabled') === true
+                            && in_array(AssetItem::EXTRA_FIELD_MAC, (array) $get('extra_specs.active_fields'), true)),
+
+                    Textarea::make('extra_specs.technical_note')
+                        ->label('Catatan Teknis Khusus Unit')
+                        ->rows(3)
+                        ->maxLength(1000)
+                        ->placeholder('cth: Port Ether4 rusak pakai Ether1-3 / Wajib adaptor 24V 1.2A')
+                        ->visible(fn (Get $get): bool => (bool) $get('extra_specs.enabled') === true
+                            && in_array(AssetItem::EXTRA_FIELD_TECHNICAL_NOTE, (array) $get('extra_specs.active_fields'), true)),
+                ]),
         ]);
     }
 }
