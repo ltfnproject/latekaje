@@ -1,6 +1,6 @@
-@auth
-<script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/laravel-echo@2.7.4/dist/echo.iife.js"></script>
+@if (auth()->check() && ! auth()->user()->isBorrower() && config('broadcasting.default') === 'reverb' && filled(config('broadcasting.connections.reverb.key')))
+<script src="/js/vendor/pusher.min.js?v=8.4.0"></script>
+<script src="/js/vendor/laravel-echo.iife.js?v=2.6.3"></script>
 <script>
 (function () {
     var KEY = @json(config('broadcasting.connections.reverb.key'));
@@ -16,7 +16,8 @@
         booted = true;
 
         try {
-            var echo = new Echo({
+            var EchoCtor = (window.Echo && window.Echo.default) ? window.Echo.default : window.Echo;
+            var echo = new EchoCtor({
                 broadcaster: 'reverb',
                 key: KEY,
                 wsHost: window.location.hostname,
@@ -62,4 +63,4 @@
     else window.addEventListener('load', boot);
 })();
 </script>
-@endauth
+@endif
