@@ -197,53 +197,126 @@
             </x-filament::section>
 
             <x-filament::section>
-                <x-slot name="heading">{{ __("settings.gowa_heading") }}</x-slot>
-                <x-slot name="description">{{ __("settings.gowa_desc") }}</x-slot>
+                <x-slot name="heading">{{ __("settings.wa_heading") }}</x-slot>
+                <x-slot name="description">{{ __("settings.wa_desc") }}</x-slot>
 
                 <div class="lk-grid lk-grid-2">
                     <label class="lk-check lk-span">
                         <input type="checkbox" wire:model="form.gowa_enabled" />
-                        <span>{{ __("settings.gowa_enable") }}</span>
+                        <span>{{ __("settings.wa_enable") }}</span>
                     </label>
                     <div class="lk-field lk-span">
-                        <label>{{ __("settings.gowa_base") }}</label>
-                        <input wire:model="form.gowa_base_url" placeholder="http://127.0.0.1:3000" class="lk-input lk-mono" />
+                        <label>{{ __("settings.wa_provider_label") }}</label>
+                        <select wire:model.live="form.wa_provider" class="lk-input">
+                            <option value="gowa">{{ __("settings.wa_provider_gowa") }}</option>
+                            <option value="meta">{{ __("settings.wa_provider_meta") }}</option>
+                        </select>
                     </div>
-                    <div class="lk-field lk-span">
-                        <label>{{ __("settings.gowa_device_id") }} <span class="lk-opt">{{ __("settings.gowa_device_id_hint") }}</span></label>
-                        <input wire:model="form.gowa_device_id" placeholder="{{ __('settings.gowa_device_id_placeholder') }}" class="lk-input lk-mono" />
-                    </div>
-                    <div class="lk-field">
-                        <label>{{ __("settings.basic_user") }} <span class="lk-opt">{{ __("settings.optional") }}</span></label>
-                        <input wire:model="form.gowa_user" class="lk-input" />
-                    </div>
-                    <div class="lk-field">
-                        <label>{{ __("settings.basic_pass") }} <span class="lk-opt">{{ __("settings.optional") }}</span></label>
-                        <input type="password" wire:model="form.gowa_pass" class="lk-input" />
-                    </div>
-                    <div class="lk-field lk-span">
-                        <label>{{ __("settings.target_label") }}</label>
-                        <input wire:model="form.gowa_target" placeholder="6281234567890" class="lk-input lk-mono" />
-                    </div>
-                    <div class="lk-field lk-span">
-                        <label>{{ __("settings.relay_url") }} <span class="lk-opt">{{ __("settings.relay_url_hint") }}</span></label>
-                        <input wire:model="form.gowa_relay_url" placeholder="http://100.64.0.10:8099" class="lk-input lk-mono" />
-                    </div>
-                    <div class="lk-field lk-span">
-                        <label>{{ __("settings.relay_secret") }}</label>
-                        <input type="password" wire:model="form.gowa_relay_secret" class="lk-input lk-mono" />
-                    </div>
+
+                    @if(($form['wa_provider'] ?? 'gowa') !== 'meta')
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.gowa_base") }}</label>
+                            <input wire:model="form.gowa_base_url" placeholder="http://127.0.0.1:3000" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.gowa_device_id") }} <span class="lk-opt">{{ __("settings.gowa_device_id_hint") }}</span></label>
+                            <input wire:model="form.gowa_device_id" placeholder="{{ __('settings.gowa_device_id_placeholder') }}" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field">
+                            <label>{{ __("settings.basic_user") }} <span class="lk-opt">{{ __("settings.optional") }}</span></label>
+                            <input wire:model="form.gowa_user" class="lk-input" />
+                        </div>
+                        <div class="lk-field">
+                            <label>{{ __("settings.basic_pass") }} <span class="lk-opt">{{ __("settings.optional") }}</span></label>
+                            <input type="password" wire:model="form.gowa_pass" class="lk-input" />
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.target_label") }}</label>
+                            <input wire:model="form.gowa_target" placeholder="6281234567890" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.relay_url") }} <span class="lk-opt">{{ __("settings.relay_url_hint") }}</span></label>
+                            <input wire:model="form.gowa_relay_url" placeholder="http://100.64.0.10:8099" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.relay_secret") }}</label>
+                            <input type="password" wire:model="form.gowa_relay_secret" class="lk-input lk-mono" />
+                        </div>
+                    @else
+                        <div class="lk-field">
+                            <label>{{ __("settings.meta_phone_id") }}</label>
+                            <input wire:model="form.wa_meta_phone_number_id" placeholder="{{ __('settings.meta_phone_id_placeholder') }}" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field">
+                            <label>{{ __("settings.meta_api_version") }}</label>
+                            <input wire:model="form.wa_meta_api_version" placeholder="v21.0" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.meta_access_token") }}</label>
+                            <input type="password" wire:model="form.wa_meta_access_token" placeholder="{{ __('settings.meta_access_token_placeholder') }}" class="lk-input lk-mono" />
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.meta_target_label") }}</label>
+                            <input wire:model="form.wa_meta_target" placeholder="{{ __('settings.meta_target_placeholder') }}" class="lk-input lk-mono" />
+                            <span class="lk-note">{{ __("settings.meta_target_hint") }}</span>
+                        </div>
+                        <div class="lk-field lk-span">
+                            <label>{{ __("settings.meta_message_mode") }}</label>
+                            <select wire:model.live="form.wa_meta_message_mode" class="lk-input">
+                                <option value="template">{{ __("settings.meta_mode_template") }}</option>
+                                <option value="text">{{ __("settings.meta_mode_text") }}</option>
+                            </select>
+                        </div>
+
+                        @if(($form['wa_meta_message_mode'] ?? 'template') === 'template')
+                            <div class="lk-field">
+                                <label>{{ __("settings.meta_template_name") }}</label>
+                                <input wire:model="form.wa_meta_template_name" placeholder="{{ __('settings.meta_template_name_placeholder') }}" class="lk-input lk-mono" />
+                            </div>
+                            <div class="lk-field">
+                                <label>{{ __("settings.meta_template_lang") }}</label>
+                                <input wire:model="form.wa_meta_template_lang" placeholder="{{ __('settings.meta_template_lang_placeholder') }}" class="lk-input lk-mono" />
+                            </div>
+                            <label class="lk-check lk-span">
+                                <input type="checkbox" wire:model="form.wa_meta_template_has_params" />
+                                <span>{{ __("settings.meta_template_has_params") }}</span>
+                            </label>
+                            <div class="lk-field lk-span" style="background: var(--lk-surface-alt); border: 1px solid var(--lk-border-subtle); border-radius: 0.65rem; padding: 0.75rem 0.9rem;">
+                                <span class="lk-note" style="color: var(--lk-text); font-weight: 600;">{{ __("settings.meta_template_guide_title") }}</span>
+                                <code class="lk-code-box lk-mono" style="display: block; margin-top: 0.45rem; user-select: all; white-space: pre-wrap;">{{ __("settings.meta_template_sample") }}</code>
+                                <span class="lk-note" style="display: block; margin-top: 0.4rem;">{{ __("settings.meta_template_no_param_hint") }}</span>
+                            </div>
+                        @else
+                            <div class="lk-field lk-span">
+                                <span class="lk-note">{{ __("settings.meta_text_mode_hint") }}</span>
+                            </div>
+                        @endif
+                    @endif
                 </div>
-                <div class="lk-btnrow">
-                    <x-filament::button wire:click="testGowa" color="gray" icon="heroicon-o-signal">
-                        {{ __('settings.test_conn') }}
-                    </x-filament::button>
-                    <input wire:model="testTarget" placeholder="{{ __('settings.test_target_placeholder') }}" class="lk-input lk-mono" style="max-width: 19rem;" />
-                    <x-filament::button wire:click="sendTestWa" color="gray" icon="heroicon-o-chat-bubble-left-right">
-                        {{ __('settings.send_test') }}
-                    </x-filament::button>
-                    @if($gowaTest)<span class="lk-note">{{ $gowaTest }}</span>@endif
-                </div>
+
+                @if(($form['wa_provider'] ?? 'gowa') !== 'meta')
+                    <div class="lk-btnrow">
+                        <x-filament::button type="button" wire:click="testGowa" color="gray" icon="heroicon-o-signal">
+                            {{ __('settings.test_conn') }}
+                        </x-filament::button>
+                        <input wire:model="testTarget" placeholder="{{ __('settings.test_target_placeholder') }}" class="lk-input lk-mono" style="max-width: 19rem;" />
+                        <x-filament::button type="button" wire:click="sendTestWa" color="gray" icon="heroicon-o-chat-bubble-left-right">
+                            {{ __('settings.send_test') }}
+                        </x-filament::button>
+                        @if($gowaTest)<span class="lk-note">{{ $gowaTest }}</span>@endif
+                    </div>
+                @else
+                    <div class="lk-btnrow">
+                        <x-filament::button type="button" wire:click="testMetaWa" color="gray" icon="heroicon-o-signal">
+                            {{ __('settings.meta_test_conn') }}
+                        </x-filament::button>
+                        <input wire:model="testTarget" placeholder="{{ __('settings.meta_test_target_placeholder') }}" class="lk-input lk-mono" style="max-width: 19rem;" />
+                        <x-filament::button type="button" wire:click="sendTestWa" color="gray" icon="heroicon-o-chat-bubble-left-right">
+                            {{ __('settings.send_test') }}
+                        </x-filament::button>
+                        @if($metaTest)<span class="lk-note">{{ $metaTest }}</span>@endif
+                    </div>
+                @endif
             </x-filament::section>
 
             <x-filament::section>

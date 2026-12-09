@@ -14,6 +14,7 @@ class Setting extends Model
         'gowa_relay_secret',
         'webhook_secret',
         'webhook_pass',
+        'wa_meta_access_token',
     ];
 
     private const ENCRYPTED_PREFIX = 'enc::';

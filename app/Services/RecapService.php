@@ -68,6 +68,44 @@ class RecapService
     }
 
     /**
+     * Hasilkan 3 parameter bersih (bebas newline/tab/>4 spasi) untuk Template WhatsApp Cloud API Meta:
+     * - {{1}} Tanggal & jam WIB (d M Y H:i WIB)
+     * - {{2}} Jumlah unit belum kembali (cth: 3 unit / 0 unit)
+     * - {{3}} Ringkasan 1 baris daftar alat & peminjam dipisah '; '
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public static function formatMetaTemplateParams(array $items): array
+    {
+        $now = Carbon::now()->timezone('Asia/Jakarta')->locale(app()->getLocale());
+        $paramDate = $now->translatedFormat('d M Y H:i').' '.__('recap.wa_datetime_suffix');
+        $paramCount = __('recap.meta_unit_count', ['count' => count($items)]);
+
+        if ($items === []) {
+            $summaryRaw = __('recap.wa_all_returned');
+        } else {
+            $entries = [];
+            foreach ($items as $i => $it) {
+                $borrowerLabel = trim((string) ($it['borrower'] ?? '-'));
+                $groupLabel = trim((string) ($it['group'] ?? ''));
+                if ($groupLabel !== '') {
+                    $borrowerLabel .= ' / '.$groupLabel;
+                }
+
+                $entries[] = ($i + 1).'. '.($it['qr'] ?? '-').' ('.($it['alat'] ?? '-').' - '.$borrowerLabel.')';
+            }
+            $summaryRaw = implode('; ', $entries);
+        }
+
+        return [
+            MetaWhatsAppClient::sanitizeTemplateParam($paramDate, 120),
+            MetaWhatsAppClient::sanitizeTemplateParam($paramCount, 60),
+            MetaWhatsAppClient::sanitizeTemplateParam($summaryRaw, 900),
+        ];
+    }
+
+    /**
      * Kirim rekap ke kanal yang aktif. Return ringkasan per kanal.
      */
     public static function sendNow(): array
@@ -75,17 +113,73 @@ class RecapService
         $items = self::unreturned();
         $out = [];
 
-        if (Setting::boolean('gowa_enabled') && Setting::get('gowa_base_url') && Setting::get('gowa_target')) {
-            $target = (string) Setting::get('gowa_target');
-            $res = GowaClient::fromSettings()->sendMessage($target, self::formatWa($items));
-            RecapLog::create([
-                'channel' => 'gowa',
-                'target' => $target,
-                'total' => count($items),
-                'status' => $res['ok'] ? 'ok' : 'fail',
-                'response' => $res['status'].': '.$res['body'],
-            ]);
-            $out['gowa'] = $res['ok'] ? __('recap.gowa_sent_to', ['target' => $target]) : __('recap.gowa_send_fail', ['body' => $res['body']]);
+        if (Setting::boolean('gowa_enabled')) {
+            $provider = (string) Setting::get('wa_provider', 'gowa');
+
+            if ($provider === 'meta') {
+                $rawTargets = trim((string) Setting::get('wa_meta_target', ''));
+                if ($rawTargets !== '') {
+                    $parsed = MetaWhatsAppClient::parseTargets($rawTargets);
+                    $client = MetaWhatsAppClient::fromSettings();
+                    $mode = (string) Setting::get('wa_meta_message_mode', 'template');
+                    $templateName = trim((string) Setting::get('wa_meta_template_name', ''));
+                    $templateLang = trim((string) Setting::get('wa_meta_template_lang', 'id')) ?: 'id';
+                    $hasParams = Setting::boolean('wa_meta_template_has_params', true);
+                    $templateParams = ($mode !== 'text' && $hasParams)
+                        ? self::formatMetaTemplateParams($items)
+                        : [];
+                    $textBody = $mode === 'text' ? self::formatWa($items) : '';
+
+                    $summaries = [];
+
+                    foreach ($parsed['rejected'] as $badTarget) {
+                        $reason = __('recap.meta_invalid_target', ['target' => $badTarget]);
+                        RecapLog::create([
+                            'channel' => 'wa_meta',
+                            'target' => $badTarget,
+                            'total' => count($items),
+                            'status' => 'fail',
+                            'response' => '0: '.$reason,
+                        ]);
+                        $summaries[] = __('recap.gowa_send_fail', ['body' => $reason]);
+                    }
+
+                    foreach ($parsed['valid'] as $phone) {
+                        $res = $mode === 'text'
+                            ? $client->sendText($phone, $textBody)
+                            : $client->sendTemplate($phone, $templateName, $templateLang, $templateParams);
+
+                        RecapLog::create([
+                            'channel' => 'wa_meta',
+                            'target' => $phone,
+                            'total' => count($items),
+                            'status' => $res['ok'] ? 'ok' : 'fail',
+                            'response' => $res['status'].': '.$res['body'],
+                        ]);
+
+                        $summaries[] = $res['ok']
+                            ? __('recap.gowa_sent_to', ['target' => $phone])
+                            : __('recap.gowa_send_fail', ['body' => $phone.' — '.$res['body']]);
+                    }
+
+                    if ($summaries !== []) {
+                        $out['wa_meta'] = implode('; ', $summaries);
+                    }
+                }
+            } elseif (Setting::get('gowa_base_url') && Setting::get('gowa_target')) {
+                $target = (string) Setting::get('gowa_target');
+                $res = GowaClient::fromSettings()->sendMessage($target, self::formatWa($items));
+                RecapLog::create([
+                    'channel' => 'gowa',
+                    'target' => $target,
+                    'total' => count($items),
+                    'status' => $res['ok'] ? 'ok' : 'fail',
+                    'response' => $res['status'].': '.$res['body'],
+                ]);
+                $out['gowa'] = $res['ok']
+                    ? __('recap.gowa_sent_to', ['target' => $target])
+                    : __('recap.gowa_send_fail', ['body' => $res['body']]);
+            }
         }
 
         if (Setting::boolean('webhook_enabled') && Setting::get('webhook_url')) {
@@ -103,7 +197,9 @@ class RecapService
                 'status' => $res['ok'] ? 'ok' : 'fail',
                 'response' => $res['status'].': '.$res['body'],
             ]);
-            $out['webhook'] = $res['ok'] ? __('recap.webhook_sent') : __('recap.webhook_send_fail', ['status' => $res['status'], 'body' => $res['body']]);
+            $out['webhook'] = $res['ok']
+                ? __('recap.webhook_sent')
+                : __('recap.webhook_send_fail', ['status' => $res['status'], 'body' => $res['body']]);
         }
 
         if ($out === []) {
