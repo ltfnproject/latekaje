@@ -7,9 +7,12 @@ use App\Filament\Imports\AssetItemImporter;
 use App\Models\AssetItem;
 use App\Models\DamageTicket;
 use App\Models\Location;
+use App\Models\Procurement;
 use App\Services\ActivityLogger;
 use App\Services\AssetInstallationService;
 use App\Services\DamageTicketService;
+use App\Services\GovernanceService;
+use App\Services\ProcurementService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
@@ -19,10 +22,12 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ExportAction;
 use Filament\Actions\ImportAction;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Grouping\Group;
@@ -430,6 +435,17 @@ class AssetItemsTable
 
                     EditAction::make()
                         ->label(__('common.edit')),
+                    Action::make('reassignBatch')
+                        ->label('Atur / Pindah Batch')
+                        ->icon('heroicon-o-arrows-right-left')
+                        ->color('info')
+                        ->visible(fn (): bool => GovernanceService::canManageProcurements(auth()->user()))
+                        ->modalHeading(fn (AssetItem $record): string => "Atur / Pindah Batch — {$record->nomor_seri_atau_qr}")
+                        ->modalDescription(fn (AssetItem $record): string => $record->procurement
+                            ? "Saat ini tercatat di batch {$record->procurement->batch_code}."
+                            : 'Saat ini berstatus Non-Batch (belum tertaut ke batch barang masuk).')
+                        ->schema(fn (AssetItem $record): array => self::reassignBatchFormSchema($record->procurement_id))
+                        ->action(fn (AssetItem $record, array $data) => self::handleReassignUnitsAction([$record->getKey()], $data)),
                     DeleteAction::make()
                         ->label(__('common.delete')),
                     Action::make('printQr')
@@ -535,9 +551,101 @@ class AssetItemsTable
                             $records->each->update($update);
                         })
                         ->deselectRecordsAfterCompletion(),
+                    BulkAction::make('reassignBatchBulk')
+                        ->label('Atur / Pindah Batch Massal')
+                        ->icon('heroicon-o-arrows-right-left')
+                        ->color('info')
+                        ->visible(fn (): bool => GovernanceService::canManageProcurements(auth()->user()))
+                        ->modalHeading('Atur / Pindah Batch Massal')
+                        ->schema(fn (): array => self::reassignBatchFormSchema())
+                        ->action(fn (Collection $records, array $data) => self::handleReassignUnitsAction($records->pluck('id')->all(), $data))
+                        ->deselectRecordsAfterCompletion(),
                 ]),
             ])
             ->paginated([10, 25, 50, 100, 'all'])
             ->defaultPaginationPageOption(25);
+    }
+
+    /**
+     * @return array<int, \Filament\Schemas\Components\Component>
+     */
+    public static function reassignBatchFormSchema(?int $excludeProcurementId = null): array
+    {
+        return [
+            Radio::make('mode')
+                ->label('Tindakan Batch')
+                ->options([
+                    'move' => 'Pindahkan / Masukkan ke Batch Pengadaan',
+                    'detach' => 'Lepas dari Batch (Tanpa Pengadaan)',
+                ])
+                ->default('move')
+                ->live()
+                ->required(),
+
+            Select::make('target_procurement_id')
+                ->label('Batch Pengadaan Tujuan')
+                ->options(fn (): array => ProcurementService::generatedBatchOptions($excludeProcurementId))
+                ->searchable()
+                ->preload()
+                ->visible(fn (Get $get): bool => $get('mode') === 'move')
+                ->required(fn (Get $get): bool => $get('mode') === 'move')
+                ->helperText('Hanya menampilkan batch yang sudah digenerate. Nominal harga tidak ditampilkan pada daftar ini.'),
+        ];
+    }
+
+    /**
+     * @param  array<int, int|string>  $unitIds
+     * @param  array<string, mixed>  $data
+     */
+    public static function handleReassignUnitsAction(array $unitIds, array $data): void
+    {
+        abort_unless(GovernanceService::canManageProcurements(auth()->user()), 403);
+
+        $mode = (string) ($data['mode'] ?? 'move');
+        $target = null;
+
+        if ($mode === 'move') {
+            $targetId = (int) ($data['target_procurement_id'] ?? 0);
+            $target = $targetId > 0 ? Procurement::find($targetId) : null;
+
+            if (! $target) {
+                Notification::make()
+                    ->title('Batch pengadaan tujuan tidak ditemukan')
+                    ->danger()
+                    ->send();
+
+                return;
+            }
+        }
+
+        try {
+            $res = ProcurementService::reassignUnitsToProcurement($unitIds, $target, auth()->user());
+
+            if ($res['moved'] > 0) {
+                $summary = "{$res['moved']} unit berhasil ".($target ? "dipindahkan ke {$target->batch_code}" : 'dilepas dari batch pengadaan');
+                if ($res['skipped'] > 0) {
+                    $summary .= " ({$res['skipped']} unit dilewati karena sudah berada di batch tersebut)";
+                }
+
+                Notification::make()
+                    ->title($target ? 'Batch unit diperbarui' : 'Unit dilepas dari batch')
+                    ->body($summary.'. QR lama, lokasi, status, & riwayat pinjaman tetap utuh.')
+                    ->success()
+                    ->send();
+            } else {
+                Notification::make()
+                    ->title('Tidak ada perubahan batch')
+                    ->body('Seluruh unit terpilih sudah berada pada status batch tersebut.')
+                    ->info()
+                    ->send();
+            }
+        } catch (ValidationException $e) {
+            Notification::make()
+                ->title('Gagal mengatur batch unit')
+                ->body(collect($e->errors())->flatten()->first() ?? $e->getMessage())
+                ->danger()
+                ->persistent()
+                ->send();
+        }
     }
 }

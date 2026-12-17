@@ -10,9 +10,13 @@ use App\Models\ConsumableTransaction;
 use App\Models\KitItem;
 use App\Models\Loan;
 use App\Models\LoanItem;
+use App\Models\Location;
 use App\Models\Procurement;
+use App\Models\ProcurementItem;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ProcurementService
@@ -970,5 +974,457 @@ class ProcurementService
         }
 
         return $summary;
+    }
+
+    /**
+     * Daftar opsi Batch Barang Masuk (bebas nominal harga Rp demi privasi antar-role).
+     *
+     * @return array<int, string>
+     */
+    public static function batchOptions(?int $excludeProcurementId = null, bool $onlyGenerated = false): array
+    {
+        return Procurement::query()
+            ->with('fundingSource')
+            ->when($onlyGenerated, fn ($q) => $q->whereNotNull('generated_at'))
+            ->when($excludeProcurementId !== null, fn ($q) => $q->whereKeyNot($excludeProcurementId))
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->get()
+            ->mapWithKeys(function (Procurement $p) use ($onlyGenerated): array {
+                $label = "{$p->batch_code} · "
+                    .($p->fundingSource?->name ?? 'Tanpa Sumber')
+                    .($p->received_at ? ' · '.$p->received_at->format('d M Y') : '');
+
+                if (! $onlyGenerated && ! $p->isGenerated()) {
+                    $label .= ' (Draft)';
+                }
+
+                return [$p->getKey() => $label];
+            })
+            ->all();
+    }
+
+    /**
+     * Daftar opsi Batch Barang Masuk yang sudah digenerate (bebas nominal harga Rp).
+     *
+     * @return array<int, string>
+     */
+    public static function generatedBatchOptions(?int $excludeProcurementId = null): array
+    {
+        return self::batchOptions($excludeProcurementId, onlyGenerated: true);
+    }
+
+    /**
+     * Pindahkan / atur ulang batch unit fisik (3 arah: Batch A -> Batch B, Non-Batch -> Batch B,
+     * atau Batch A -> Non-Batch/null) secara atomik tanpa mengubah QR lama, S/N, MAC, lokasi, status,
+     * harga unit, maupun riwayat peminjaman/kit/tiket.
+     *
+     * @param  array<int, int|string>  $unitIds
+     * @return array{moved: int, skipped: int}
+     *
+     * @throws ValidationException
+     */
+    public static function reassignUnitsToProcurement(array $unitIds, ?Procurement $targetProcurement, ?User $actor = null): array
+    {
+        $resolvedActor = $actor ?? auth()->user();
+        if ($resolvedActor !== null) {
+            abort_unless(
+                GovernanceService::canManageProcurements($resolvedActor),
+                403,
+                'Anda tidak memiliki hak akses untuk mengatur batch pengadaan unit.'
+            );
+        }
+
+        $cleanIds = collect($unitIds)
+            ->map(fn ($id): int => (int) $id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($cleanIds === []) {
+            throw ValidationException::withMessages([
+                'unit_ids' => 'Pilih minimal 1 unit fisik yang akan diatur batch-nya.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($cleanIds, $targetProcurement, $resolvedActor): array {
+            $units = AssetItem::query()
+                ->whereIn('id', $cleanIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($units->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'unit_ids' => 'Unit fisik yang dipilih tidak ditemukan.',
+                ]);
+            }
+
+            $targetId = $targetProcurement?->getKey();
+            $procurementIds = $units->pluck('procurement_id')
+                ->filter()
+                ->map(fn ($id): int => (int) $id)
+                ->when($targetId !== null, fn ($c) => $c->push((int) $targetId))
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+
+            $lockedProcurements = $procurementIds !== []
+                ? Procurement::query()
+                    ->with('fundingSource')
+                    ->whereIn('id', $procurementIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id')
+                : collect();
+
+            /** @var Procurement|null $lockedTarget */
+            $lockedTarget = $targetId !== null ? $lockedProcurements->get((int) $targetId) : null;
+            if ($targetId !== null && ! $lockedTarget) {
+                throw ValidationException::withMessages([
+                    'target_procurement_id' => 'Batch tujuan tidak ditemukan.',
+                ]);
+            }
+
+            if ($lockedTarget !== null && ! $lockedTarget->isGenerated()) {
+                throw ValidationException::withMessages([
+                    'target_procurement_id' => "Batch tujuan {$lockedTarget->batch_code} masih berstatus draft (belum digenerate).",
+                ]);
+            }
+
+            $fallbackLocationId = (int) (Location::where('key', 'gudang')->value('id') ?? Location::value('id') ?? 1);
+
+            $moved = 0;
+            $skipped = 0;
+            $sampleQrs = [];
+            $sourceLabels = [];
+
+            foreach ($units as $unit) {
+                $sourceProcurementId = $unit->procurement_id !== null ? (int) $unit->procurement_id : null;
+
+                if ($sourceProcurementId === ($lockedTarget?->getKey())) {
+                    $skipped++;
+                    continue;
+                }
+
+                if ($sourceProcurementId !== null) {
+                    self::decrementSourceProcurementItem($sourceProcurementId, $unit);
+                    $sourceLabels[] = $lockedProcurements->get($sourceProcurementId)?->batch_code ?? "Batch #{$sourceProcurementId}";
+                } else {
+                    $sourceLabels[] = 'Tanpa Batch';
+                }
+
+                if ($lockedTarget !== null) {
+                    self::incrementTargetProcurementItem((int) $lockedTarget->getKey(), $unit, $fallbackLocationId);
+                }
+
+                $unit->forceFill([
+                    'procurement_id' => $lockedTarget?->getKey(),
+                ])->saveQuietly();
+
+                $moved++;
+                if (count($sampleQrs) < 10) {
+                    $sampleQrs[] = (string) $unit->nomor_seri_atau_qr;
+                }
+            }
+
+            if ($moved > 0) {
+                $uniqueSources = array_values(array_unique($sourceLabels));
+                $sourceSummary = implode(', ', $uniqueSources);
+                $targetLabel = $lockedTarget?->batch_code ?? 'Tanpa Batch';
+                $qrPreview = implode(', ', array_slice($sampleQrs, 0, 5)).($moved > 5 ? ', ...' : '');
+
+                ActivityLogger::log(
+                    'procurement.units_reassigned',
+                    "Memindahkan {$moved} unit ({$sourceSummary} → {$targetLabel}; QR: {$qrPreview})",
+                    $lockedTarget,
+                    [
+                        'moved' => $moved,
+                        'skipped' => $skipped,
+                        'sample_qrs' => $sampleQrs,
+                        'source_batches' => $uniqueSources,
+                        'target_procurement_id' => $lockedTarget?->getKey(),
+                        'target_batch_code' => $targetLabel,
+                        'actor_id' => $resolvedActor?->getKey(),
+                        'actor_name' => $resolvedActor?->name,
+                    ],
+                    $resolvedActor,
+                );
+            }
+
+            return [
+                'moved' => $moved,
+                'skipped' => $skipped,
+            ];
+        });
+    }
+
+    private static function decrementSourceProcurementItem(int $sourceProcurementId, AssetItem $unit): void
+    {
+        $candidates = ProcurementItem::query()
+            ->where('procurement_id', $sourceProcurementId)
+            ->where('asset_id', $unit->asset_id)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($candidates->isEmpty()) {
+            return;
+        }
+
+        $unitPrice = $unit->purchase_price;
+        $unitLocationId = $unit->location_id !== null ? (int) $unit->location_id : null;
+
+        $matched = $candidates->first(fn (ProcurementItem $pi): bool => $pi->unit_price === $unitPrice
+            && $unitLocationId !== null
+            && (int) $pi->location_id === $unitLocationId)
+            ?? $candidates->first(fn (ProcurementItem $pi): bool => $pi->unit_price === $unitPrice)
+            ?? $candidates->first();
+
+        if (! $matched) {
+            return;
+        }
+
+        $nextQty = (int) $matched->quantity - 1;
+        if ($nextQty <= 0) {
+            $matched->delete();
+        } else {
+            $matched->update(['quantity' => $nextQty]);
+        }
+    }
+
+    private static function incrementTargetProcurementItem(int $targetProcurementId, AssetItem $unit, int $fallbackLocationId): void
+    {
+        $unitSpot = filled($unit->storage_spot) ? trim((string) $unit->storage_spot) : null;
+        $unitCond = (string) ($unit->kondisi ?: 'baik');
+        $unitLocationId = (int) ($unit->location_id ?: $fallbackLocationId);
+        $unitPrice = $unit->purchase_price;
+
+        $candidates = ProcurementItem::query()
+            ->where('procurement_id', $targetProcurementId)
+            ->where('asset_id', $unit->asset_id)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $matched = $candidates->first(function (ProcurementItem $pi) use ($unitLocationId, $unitSpot, $unitCond, $unitPrice): bool {
+            $piSpot = filled($pi->storage_spot) ? trim((string) $pi->storage_spot) : null;
+            $piCond = (string) ($pi->initial_condition ?: 'baik');
+
+            return (int) $pi->location_id === $unitLocationId
+                && $piSpot === $unitSpot
+                && $piCond === $unitCond
+                && $pi->unit_price === $unitPrice;
+        }) ?? $candidates->first(fn (ProcurementItem $pi): bool => (int) $pi->location_id === $unitLocationId
+            && $pi->unit_price === $unitPrice);
+
+        if ($matched) {
+            $matched->increment('quantity');
+
+            return;
+        }
+
+        ProcurementItem::create([
+            'procurement_id' => $targetProcurementId,
+            'asset_id' => $unit->asset_id,
+            'location_id' => $unitLocationId,
+            'storage_spot' => $unitSpot !== null ? mb_substr($unitSpot, 0, 100) : null,
+            'quantity' => 1,
+            'unit_price' => $unitPrice,
+            'initial_condition' => $unitCond,
+            'initial_status' => $unit->status === AssetItem::STATUS_INSTALLED
+                ? AssetItem::STATUS_INSTALLED
+                : AssetItem::STATUS_AVAILABLE,
+        ]);
+    }
+
+    /**
+     * Pindahkan atau salin foto fisik barang masuk antar batch secara atomik.
+     *
+     * @param  array<int, int|string>  $photoIndexes
+     * @return array{transferred: int, mode: string}
+     *
+     * @throws ValidationException
+     */
+    public static function transferPhotos(
+        Procurement $source,
+        Procurement $target,
+        array $photoIndexes,
+        bool $copy = false,
+        ?User $actor = null,
+    ): array {
+        $resolvedActor = $actor ?? auth()->user();
+        abort_unless(
+            GovernanceService::canManageProcurements($resolvedActor),
+            403,
+            'Anda tidak memiliki hak akses untuk memindahkan atau menyalin foto barang masuk.'
+        );
+
+        if ((int) $source->getKey() === (int) $target->getKey()) {
+            throw ValidationException::withMessages([
+                'target_procurement_id' => 'Batch tujuan tidak boleh sama dengan batch asal.',
+            ]);
+        }
+
+        $normalizedIndexes = [];
+        foreach ($photoIndexes as $idx) {
+            if (is_int($idx)) {
+                if ($idx < 0) {
+                    throw ValidationException::withMessages([
+                        'photo_indexes' => 'Pilihan indeks foto tidak valid.',
+                    ]);
+                }
+                $normalizedIndexes[] = $idx;
+            } elseif (is_string($idx) && ctype_digit(trim($idx))) {
+                $normalizedIndexes[] = (int) trim($idx);
+            } else {
+                throw ValidationException::withMessages([
+                    'photo_indexes' => 'Pilihan indeks foto tidak valid.',
+                ]);
+            }
+        }
+
+        $normalizedIndexes = array_values(array_unique($normalizedIndexes));
+        if ($normalizedIndexes === []) {
+            throw ValidationException::withMessages([
+                'photo_indexes' => 'Pilih minimal 1 foto untuk dipindahkan atau disalin.',
+            ]);
+        }
+
+        sort($normalizedIndexes);
+        $copiedPaths = [];
+
+        try {
+            return DB::transaction(function () use ($source, $target, $normalizedIndexes, $copy, $resolvedActor, &$copiedPaths): array {
+                $ids = [(int) $source->getKey(), (int) $target->getKey()];
+                sort($ids);
+
+                $lockedMap = Procurement::query()
+                    ->whereIn('id', $ids)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                /** @var Procurement $lockedSource */
+                $lockedSource = $lockedMap->get((int) $source->getKey())
+                    ?? throw ValidationException::withMessages(['source' => 'Batch asal tidak ditemukan.']);
+                /** @var Procurement $lockedTarget */
+                $lockedTarget = $lockedMap->get((int) $target->getKey())
+                    ?? throw ValidationException::withMessages(['target_procurement_id' => 'Batch tujuan tidak ditemukan.']);
+
+                $sourcePhotos = array_values(array_filter(
+                    is_array($lockedSource->photo_paths) ? $lockedSource->photo_paths : [],
+                    fn ($p): bool => is_string($p) && trim($p) !== '',
+                ));
+                $targetPhotos = array_values(array_filter(
+                    is_array($lockedTarget->photo_paths) ? $lockedTarget->photo_paths : [],
+                    fn ($p): bool => is_string($p) && trim($p) !== '',
+                ));
+
+                $selectedPaths = [];
+                foreach ($normalizedIndexes as $idx) {
+                    if (! array_key_exists($idx, $sourcePhotos)) {
+                        throw ValidationException::withMessages([
+                            'photo_indexes' => 'Foto #'.($idx + 1).' tidak ditemukan pada batch asal.',
+                        ]);
+                    }
+                    $selectedPaths[$idx] = trim($sourcePhotos[$idx]);
+                }
+
+                if (count($targetPhotos) + count($selectedPaths) > 10) {
+                    throw ValidationException::withMessages([
+                        'target_procurement_id' => 'Jumlah foto pada batch tujuan maksimal 10 foto (saat ini '
+                            .count($targetPhotos)
+                            .' foto, akan ditambah '
+                            .count($selectedPaths)
+                            .' foto).',
+                    ]);
+                }
+
+                if ($copy) {
+                    $storage = Storage::disk('local');
+                    $subDir = 'procurements/'.now()->format('Y/m');
+                    $copiedForTarget = [];
+
+                    foreach ($selectedPaths as $srcPath) {
+                        if (
+                            str_contains($srcPath, '..')
+                            || str_starts_with($srcPath, '/')
+                            || str_starts_with($srcPath, '\\')
+                            || ! $storage->exists($srcPath)
+                        ) {
+                            throw ValidationException::withMessages([
+                                'photo_indexes' => 'File fisik foto asal tidak ditemukan di penyimpanan privat.',
+                            ]);
+                        }
+
+                        $destPath = $subDir.'/'.Str::uuid()->toString().'.jpg';
+                        if (! $storage->copy($srcPath, $destPath)) {
+                            throw ValidationException::withMessages([
+                                'photo_indexes' => 'Gagal menduplikasi file foto ke penyimpanan privat.',
+                            ]);
+                        }
+
+                        $copiedPaths[] = $destPath;
+                        $copiedForTarget[] = $destPath;
+                    }
+
+                    $lockedTarget->update([
+                        'photo_paths' => array_values(array_merge($targetPhotos, $copiedForTarget)),
+                    ]);
+                } else {
+                    $remainingSource = [];
+                    foreach ($sourcePhotos as $idx => $path) {
+                        if (! array_key_exists($idx, $selectedPaths)) {
+                            $remainingSource[] = $path;
+                        }
+                    }
+
+                    $lockedSource->update([
+                        'photo_paths' => $remainingSource,
+                    ]);
+                    $lockedTarget->update([
+                        'photo_paths' => array_values(array_merge($targetPhotos, array_values($selectedPaths))),
+                    ]);
+                }
+
+                $transferred = count($selectedPaths);
+                $mode = $copy ? 'copy' : 'move';
+
+                ActivityLogger::log(
+                    $copy ? 'procurement.photos_copied' : 'procurement.photos_moved',
+                    ($copy ? 'Menyalin ' : 'Memindahkan ')
+                        ."{$transferred} foto barang masuk ({$lockedSource->batch_code} → {$lockedTarget->batch_code})",
+                    $lockedTarget,
+                    [
+                        'source_procurement_id' => $lockedSource->getKey(),
+                        'source_batch_code' => $lockedSource->batch_code,
+                        'target_procurement_id' => $lockedTarget->getKey(),
+                        'target_batch_code' => $lockedTarget->batch_code,
+                        'photo_indexes' => $normalizedIndexes,
+                        'transferred' => $transferred,
+                        'mode' => $mode,
+                        'actor_id' => $resolvedActor?->getKey(),
+                        'actor_name' => $resolvedActor?->name,
+                    ],
+                    $resolvedActor,
+                );
+
+                return [
+                    'transferred' => $transferred,
+                    'mode' => $mode,
+                ];
+            });
+        } catch (\Throwable $e) {
+            foreach ($copiedPaths as $path) {
+                Storage::disk('local')->delete($path);
+            }
+
+            throw $e;
+        }
     }
 }

@@ -3,13 +3,22 @@
 namespace App\Filament\Resources\Procurements\RelationManagers;
 
 use App\Filament\Resources\AssetItems\AssetItemResource;
+use App\Filament\Resources\AssetItems\Tables\AssetItemsTable;
 use App\Models\AssetItem;
+use App\Services\GovernanceService;
+use App\Services\ProcurementService;
 use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Actions\BulkActionGroup;
+use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class AssetItemsRelationManager extends RelationManager
 {
@@ -104,6 +113,95 @@ class AssetItemsRelationManager extends RelationManager
                         && $this->getOwnerRecord()->assetItems()->exists())
                     ->url(fn (): string => route('print.qr', ['procurement_id' => $this->getOwnerRecord()->getKey()]))
                     ->openUrlInNewTab(),
+
+                Action::make('attachUnassignedUnits')
+                    ->label('+ Masukkan Unit Non-Batch')
+                    ->icon('heroicon-o-plus-circle')
+                    ->color('success')
+                    ->visible(fn (): bool => $this->getOwnerRecord()->isGenerated()
+                        && GovernanceService::canManageProcurements(auth()->user()))
+                    ->modalHeading(fn (): string => "Masukkan Unit Non-Batch ke {$this->getOwnerRecord()->batch_code}")
+                    ->schema([
+                        Select::make('unit_ids')
+                            ->label('Pilih Unit Fisik Tanpa Batch')
+                            ->multiple()
+                            ->searchable()
+                            ->options(fn (): array => AssetItem::query()
+                                ->with('asset')
+                                ->whereNull('procurement_id')
+                                ->orderBy('nomor_seri_atau_qr')
+                                ->limit(200)
+                                ->get()
+                                ->mapWithKeys(fn (AssetItem $item): array => [
+                                    $item->getKey() => $item->displayLabel(),
+                                ])
+                                ->all())
+                            ->getSearchResultsUsing(function (string $search): array {
+                                $term = trim($search);
+
+                                return AssetItem::query()
+                                    ->with('asset')
+                                    ->whereNull('procurement_id')
+                                    ->when($term !== '', function (Builder $q) use ($term): void {
+                                        $q->where(function (Builder $sub) use ($term): void {
+                                            $sub->where('nomor_seri_atau_qr', 'like', "%{$term}%")
+                                                ->orWhere('serial_number_pabrik', 'like', "%{$term}%")
+                                                ->orWhereHas('asset', fn (Builder $aq) => $aq->where('nama_alat', 'like', "%{$term}%"));
+                                        });
+                                    })
+                                    ->orderBy('nomor_seri_atau_qr')
+                                    ->limit(100)
+                                    ->get()
+                                    ->mapWithKeys(fn (AssetItem $item): array => [
+                                        $item->getKey() => $item->displayLabel(),
+                                    ])
+                                    ->all();
+                            })
+                            ->getOptionLabelsUsing(function (array $values): array {
+                                $ids = array_filter(array_map('intval', $values), fn (int $id): bool => $id > 0);
+                                if ($ids === []) {
+                                    return [];
+                                }
+
+                                return AssetItem::query()
+                                    ->with('asset')
+                                    ->whereNull('procurement_id')
+                                    ->whereIn('id', $ids)
+                                    ->get()
+                                    ->mapWithKeys(fn (AssetItem $item): array => [
+                                        $item->getKey() => $item->displayLabel(),
+                                    ])
+                                    ->all();
+                            })
+                            ->required()
+                            ->helperText('Hanya menampilkan unit fisik yang belum tertaut ke batch pengadaan mana pun.'),
+                    ])
+                    ->action(function (array $data): void {
+                        abort_unless(GovernanceService::canManageProcurements(auth()->user()), 403);
+
+                        $unitIds = is_array($data['unit_ids'] ?? null) ? $data['unit_ids'] : [];
+
+                        try {
+                            $res = ProcurementService::reassignUnitsToProcurement(
+                                $unitIds,
+                                $this->getOwnerRecord(),
+                                auth()->user(),
+                            );
+
+                            Notification::make()
+                                ->title("{$res['moved']} unit ditambahkan ke batch {$this->getOwnerRecord()->batch_code}")
+                                ->body('QR lama, S/N, lokasi, status, & riwayat peminjaman unit tetap utuh.')
+                                ->success()
+                                ->send();
+                        } catch (ValidationException $e) {
+                            Notification::make()
+                                ->title('Gagal memasukkan unit ke batch')
+                                ->body(collect($e->errors())->flatten()->first() ?? $e->getMessage())
+                                ->danger()
+                                ->persistent()
+                                ->send();
+                        }
+                    }),
             ])
             ->recordActions([
                 Action::make('printUnitQr')
@@ -113,11 +211,32 @@ class AssetItemsRelationManager extends RelationManager
                     ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
                     ->url(fn (AssetItem $record): string => route('print.qr', ['ids' => $record->getKey()]))
                     ->openUrlInNewTab(),
+                Action::make('reassignBatch')
+                    ->label('Pindah / Lepas Batch')
+                    ->icon('heroicon-o-arrows-right-left')
+                    ->color('info')
+                    ->visible(fn (): bool => GovernanceService::canManageProcurements(auth()->user()))
+                    ->modalHeading(fn (AssetItem $record): string => "Pindah / Lepas Batch — {$record->nomor_seri_atau_qr}")
+                    ->schema(fn (): array => AssetItemsTable::reassignBatchFormSchema((int) $this->getOwnerRecord()->getKey()))
+                    ->action(fn (AssetItem $record, array $data) => AssetItemsTable::handleReassignUnitsAction([$record->getKey()], $data)),
                 Action::make('editUnit')
                     ->label(__('common.edit'))
                     ->icon('heroicon-o-pencil-square')
                     ->visible(fn (AssetItem $record): bool => Gate::allows('update', $record))
                     ->url(fn (AssetItem $record): string => AssetItemResource::getUrl('edit', ['record' => $record])),
+            ])
+            ->bulkActions([
+                BulkActionGroup::make([
+                    BulkAction::make('reassignBatchBulk')
+                        ->label('Pindah / Lepas Batch')
+                        ->icon('heroicon-o-arrows-right-left')
+                        ->color('info')
+                        ->visible(fn (): bool => GovernanceService::canManageProcurements(auth()->user()))
+                        ->modalHeading('Pindah / Lepas Batch Unit Terpilih')
+                        ->schema(fn (): array => AssetItemsTable::reassignBatchFormSchema((int) $this->getOwnerRecord()->getKey()))
+                        ->action(fn (Collection $records, array $data) => AssetItemsTable::handleReassignUnitsAction($records->pluck('id')->all(), $data))
+                        ->deselectRecordsAfterCompletion(),
+                ]),
             ])
             ->emptyStateHeading('Tidak ada unit satuan pada batch ini')
             ->emptyStateDescription('Batch ini mungkin hanya berisi Wadah Pinjam Massal / Bahan Habis Pakai, atau belum digenerate.');

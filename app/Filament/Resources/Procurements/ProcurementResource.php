@@ -22,9 +22,11 @@ use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -174,6 +176,7 @@ class ProcurementResource extends Resource
                         ->maxFiles(10)
                         ->required($isStrictForNew)
                         ->helperText('Cukup 1–10 foto fisik kedatangan barang (maks 20 MB per foto — otomatis dikompres di perangkat sebelum unggah & disanitasi privat). Tidak perlu scan nota.')
+                        ->hiddenOn('view')
                         ->columnSpanFull(),
 
                     Placeholder::make('existing_photos_preview')
@@ -181,7 +184,7 @@ class ProcurementResource extends Resource
                         ->content(fn (?Procurement $record) => $record
                             ? new HtmlString(view('filament.components.procurement-photos', ['procurement' => $record])->render())
                             : '')
-                        ->visible(fn (?Procurement $record): bool => $record !== null && ! empty($record->photo_paths))
+                        ->visible(fn (?Procurement $record, string $operation): bool => $operation === 'view' && $record !== null && ! empty($record->photo_paths))
                         ->columnSpanFull(),
                 ]),
 
@@ -544,6 +547,16 @@ class ProcurementResource extends Resource
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('Tutup'),
 
+                Action::make('transferPhotos')
+                    ->label('Pindahkan / Salin Foto')
+                    ->icon('heroicon-o-arrows-right-left')
+                    ->color('info')
+                    ->visible(fn (Procurement $record): bool => ! empty($record->photo_paths)
+                        && GovernanceService::canManageProcurements(auth()->user()))
+                    ->modalHeading(fn (Procurement $record): string => "Pindahkan / Salin Foto — {$record->batch_code}")
+                    ->schema(fn (Procurement $record): array => self::transferPhotosFormSchema($record))
+                    ->action(fn (Procurement $record, array $data) => self::handleTransferPhotosAction($record, $data)),
+
                 Action::make('generateInventory')
                     ->label('Generate Unit')
                     ->icon('heroicon-o-bolt')
@@ -600,6 +613,99 @@ class ProcurementResource extends Resource
                         }
                     }),
             ]);
+    }
+
+    /**
+     * @return array<int, \Filament\Schemas\Components\Component>
+     */
+    public static function transferPhotosFormSchema(Procurement $record): array
+    {
+        $photos = array_values(array_filter(
+            is_array($record->photo_paths) ? $record->photo_paths : [],
+            fn ($p): bool => is_string($p) && trim($p) !== '',
+        ));
+
+        $photoOptions = [];
+        foreach (array_keys($photos) as $idx) {
+            $photoOptions[(string) $idx] = 'Foto #'.($idx + 1);
+        }
+
+        return [
+            Placeholder::make('current_photos_preview')
+                ->label('Preview Foto Batch Saat Ini')
+                ->content(fn (): HtmlString => new HtmlString(
+                    view('filament.components.procurement-photos', ['procurement' => $record])->render()
+                )),
+
+            CheckboxList::make('photo_indexes')
+                ->label('Pilih Foto yang Akan Dipindahkan / Disalin')
+                ->options($photoOptions)
+                ->default(array_keys($photoOptions))
+                ->columns(2)
+                ->minItems(1)
+                ->required(),
+
+            Select::make('target_procurement_id')
+                ->label('Batch Barang Masuk Tujuan')
+                ->options(fn (): array => ProcurementService::batchOptions((int) $record->getKey(), onlyGenerated: false))
+                ->searchable()
+                ->preload()
+                ->required(),
+
+            Radio::make('mode')
+                ->label('Metode Transfer Foto')
+                ->options([
+                    'move' => 'Pindahkan — hapus dari batch ini',
+                    'copy' => 'Salin — tetap ada di kedua batch',
+                ])
+                ->default('move')
+                ->required(),
+        ];
+    }
+
+    public static function handleTransferPhotosAction(Procurement $source, array $data): bool
+    {
+        abort_unless(GovernanceService::canManageProcurements(auth()->user()), 403);
+
+        $targetId = (int) ($data['target_procurement_id'] ?? 0);
+        $target = $targetId > 0 ? Procurement::find($targetId) : null;
+
+        if (! $target) {
+            Notification::make()
+                ->title('Batch tujuan tidak ditemukan')
+                ->danger()
+                ->send();
+
+            return false;
+        }
+
+        $isCopy = (($data['mode'] ?? 'move') === 'copy');
+        $indexes = is_array($data['photo_indexes'] ?? null) ? $data['photo_indexes'] : [];
+
+        try {
+            $res = ProcurementService::transferPhotos($source, $target, $indexes, $isCopy, auth()->user());
+
+            Notification::make()
+                ->title($isCopy
+                    ? "{$res['transferred']} foto disalin ke {$target->batch_code}"
+                    : "{$res['transferred']} foto dipindahkan ke {$target->batch_code}")
+                ->body($isCopy
+                    ? 'Foto tetap tersimpan aman di kedua batch secara terpisah.'
+                    : 'Foto telah dipindahkan dan tetap utuh jika batch asal nantinya dihapus.')
+                ->success()
+                ->send();
+
+            return true;
+        } catch (ValidationException $e) {
+            Notification::make()
+                ->title('Gagal memindahkan / menyalin foto')
+                ->body(collect($e->errors())->flatten()->first() ?? $e->getMessage())
+                ->danger()
+                ->persistent()
+                ->send();
+
+            return false;
+        }
     }
 
     public static function getRelations(): array

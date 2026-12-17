@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Procurements\Pages;
 
 use App\Filament\Resources\Procurements\ProcurementResource;
 use App\Models\AssetItem;
+use App\Services\GovernanceService;
 use App\Services\ProcurementService;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
@@ -28,6 +29,21 @@ class ViewProcurement extends ViewRecord
                     && Gate::allows('print', AssetItem::class))
                 ->url(fn (): string => route('print.qr', ['procurement_id' => $this->record->getKey()]))
                 ->openUrlInNewTab(),
+
+            Action::make('transferPhotos')
+                ->label('Pindahkan / Salin Foto')
+                ->icon('heroicon-o-arrows-right-left')
+                ->color('info')
+                ->visible(fn (): bool => ! empty($this->record->photo_paths)
+                    && GovernanceService::canManageProcurements(auth()->user()))
+                ->modalHeading(fn (): string => "Pindahkan / Salin Foto — {$this->record->batch_code}")
+                ->schema(fn (): array => ProcurementResource::transferPhotosFormSchema($this->record))
+                ->action(function (array $data): void {
+                    if (ProcurementResource::handleTransferPhotosAction($this->record, $data)) {
+                        $this->record->refresh();
+                        $this->fillForm();
+                    }
+                }),
 
             EditAction::make()
                 ->label(__('common.edit'))
