@@ -264,15 +264,19 @@ class AssetItemsTable
                             Select::make('parent_asset_item_id')
                                 ->label('Perangkat Induk (Opsional — misal pasang RAM/SSD ke PC)')
                                 ->searchable()
-                                ->options(fn (AssetItem $record): array => AssetItem::query()
-                                    ->with('asset')
-                                    ->whereKeyNot($record->getKey())
-                                    ->where('status', '!=', AssetItem::STATUS_RETIRED)
-                                    ->orderBy('nomor_seri_atau_qr')
-                                    ->limit(250)
-                                    ->get()
-                                    ->mapWithKeys(fn (AssetItem $item): array => [$item->getKey() => $item->displayLabel()])
-                                    ->all()),
+                                ->options(fn (AssetItem $record): array => AssetItem::searchSelectOptions(
+                                    '',
+                                    fn (Builder $q) => $q
+                                        ->whereKeyNot($record->getKey())
+                                        ->where('status', '!=', AssetItem::STATUS_RETIRED),
+                                ))
+                                ->getSearchResultsUsing(fn (string $search, AssetItem $record): array => AssetItem::searchSelectOptions(
+                                    $search,
+                                    fn (Builder $q) => $q
+                                        ->whereKeyNot($record->getKey())
+                                        ->where('status', '!=', AssetItem::STATUS_RETIRED),
+                                ))
+                                ->getOptionLabelUsing(fn (mixed $value): ?string => AssetItem::optionLabelFor($value)),
 
                             TextInput::make('storage_spot')
                                 ->label('Titik Pemasangan / Meja / Rak')

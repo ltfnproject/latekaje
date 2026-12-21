@@ -140,6 +140,11 @@
                             @if (! empty($result['edit_url']))
                                 <a href="{{ $result['edit_url'] }}" class="lk-btn">✏️ Edit Unit</a>
                             @endif
+                            @if (! empty($result['batch_edit_url']))
+                                <a href="{{ $result['batch_edit_url'] }}" class="lk-btn">📦 Edit Batch</a>
+                            @elseif (! empty($result['batch_view_url']))
+                                <a href="{{ $result['batch_view_url'] }}" class="lk-btn">📦 Lihat Batch</a>
+                            @endif
                             @if (! empty($result['print_url']))
                                 <a href="{{ $result['print_url'] }}" target="_blank" class="lk-btn">🖨️ Cetak QR</a>
                             @endif
@@ -244,7 +249,15 @@
                             </div>
                             <div class="lk-about-meta-item">
                                 <span class="lk-about-meta-label">Batch Barang Masuk</span>
-                                <strong>{{ $result['financials']['batch'] }} ({{ $result['financials']['received_at'] }})</strong>
+                                @if (! empty($result['batch_view_url']))
+                                    <strong>
+                                        <a href="{{ $result['batch_view_url'] }}" style="color:var(--lk-primary);text-decoration:underline;">
+                                            {{ $result['financials']['batch'] }} ({{ $result['financials']['received_at'] }})
+                                        </a>
+                                    </strong>
+                                @else
+                                    <strong>{{ $result['financials']['batch'] }} ({{ $result['financials']['received_at'] }})</strong>
+                                @endif
                             </div>
                         </div>
                     @endif

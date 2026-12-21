@@ -6,6 +6,7 @@ use App\Filament\Resources\AssetItems\AssetItemResource;
 use App\Filament\Resources\BulkStocks\BulkStockResource;
 use App\Filament\Resources\Kits\KitResource;
 use App\Filament\Resources\Loans\LoanResource;
+use App\Filament\Resources\Procurements\ProcurementResource;
 use App\Models\Asset;
 use App\Models\AssetItem;
 use App\Models\BulkStock;
@@ -311,6 +312,13 @@ class ScanLookup extends Page
             'recent_loans' => $recentLoans,
             'tickets' => $openTickets,
             'financials' => $financials,
+            'batch_code' => $unit->procurement?->batch_code,
+            'batch_view_url' => ($unit->procurement && $user?->can('view', $unit->procurement))
+                ? ProcurementResource::getUrl('view', ['record' => $unit->procurement])
+                : null,
+            'batch_edit_url' => ($unit->procurement && $user?->can('update', $unit->procurement))
+                ? ProcurementResource::getUrl('edit', ['record' => $unit->procurement])
+                : null,
             'borrow_url' => $canBorrowNow ? LoanResource::getUrl('create').'?scan='.urlencode($unit->nomor_seri_atau_qr) : null,
             'edit_url' => ($isStaffOrAbove && $user?->can('update', $unit))
                 ? AssetItemResource::getUrl('edit', [

@@ -202,12 +202,37 @@ class ConsumableResource extends Resource
                         Select::make('member_id')
                             ->label('Penerima dari Daftar Siswa / Guru (Opsional)')
                             ->searchable()
-                            ->options(fn () => Member::query()
-                                ->where('is_active', true)
+                            ->options(fn (): array => Member::query()
+                                ->where('aktif', true)
                                 ->orderBy('name')
-                                ->limit(300)
+                                ->limit(50)
                                 ->get()
-                                ->mapWithKeys(fn (Member $m) => [$m->id => "{$m->name} ({$m->group})"]))
+                                ->mapWithKeys(fn (Member $m): array => [$m->id => "{$m->name} ({$m->group})"])
+                                ->all())
+                            ->getSearchResultsUsing(function (string $search): array {
+                                $needle = mb_strtolower(trim($search));
+                                $like = "%{$needle}%";
+
+                                return Member::query()
+                                    ->where('aktif', true)
+                                    ->when($needle !== '', function (Builder $q) use ($like): void {
+                                        $q->where(function (Builder $w) use ($like): void {
+                                            $w->whereRaw('LOWER(name) LIKE ?', [$like])
+                                                ->orWhereRaw('LOWER(COALESCE(code, \'\')) LIKE ?', [$like])
+                                                ->orWhereRaw('LOWER(COALESCE(`group`, \'\')) LIKE ?', [$like]);
+                                        });
+                                    })
+                                    ->orderBy('name')
+                                    ->limit(50)
+                                    ->get()
+                                    ->mapWithKeys(fn (Member $m): array => [$m->id => "{$m->name} ({$m->group})"])
+                                    ->all();
+                            })
+                            ->getOptionLabelUsing(function (mixed $value): ?string {
+                                $member = filled($value) ? Member::find($value) : null;
+
+                                return $member ? "{$member->name} ({$member->group})" : null;
+                            })
                             ->live()
                             ->afterStateUpdated(function (mixed $state, Set $set): void {
                                 $member = $state ? Member::find($state) : null;

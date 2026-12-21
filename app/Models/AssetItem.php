@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -191,6 +192,121 @@ class AssetItem extends Model
         $tool = $this->asset?->nama_alat ?? 'Unit';
 
         return "{$this->nomor_seri_atau_qr} — {$tool}";
+    }
+
+    /**
+     * Pencarian server-side opsi dropdown Unit Fisik tanpa batas 500 unit.
+     * Mencocokkan QR penuh, kode pendek tanpa awalan TJKT-, S/N pabrik, MAC aktif, nama alat, & spesifikasi.
+     *
+     * @param  (callable(Builder): mixed)|null  $scope
+     * @param  (callable(self): string)|null  $labelFormatter
+     * @return array<int, string>
+     */
+    public static function searchSelectOptions(
+        string $search = '',
+        ?callable $scope = null,
+        ?callable $labelFormatter = null,
+        int $limit = 50,
+    ): array {
+        $baseQuery = static::query()->with('asset');
+        if ($scope !== null) {
+            $scope($baseQuery);
+        }
+
+        $format = $labelFormatter ?? fn (self $item): string => $item->displayLabel();
+        $raw = trim($search);
+
+        if ($raw === '') {
+            return $baseQuery
+                ->orderBy('nomor_seri_atau_qr')
+                ->limit($limit)
+                ->get()
+                ->mapWithKeys(fn (self $item): array => [$item->getKey() => $format($item)])
+                ->all();
+        }
+
+        $needle = mb_strtolower($raw);
+        $prefixedNeedle = str_starts_with($needle, 'tjkt-') ? $needle : 'tjkt-'.$needle;
+        $like = "%{$needle}%";
+
+        $matches = collect();
+
+        $normalizedMac = self::normalizeMacAddress($raw);
+        if ($normalizedMac !== null) {
+            $macMatches = (clone $baseQuery)
+                ->where('mac_address', $normalizedMac)
+                ->orderBy('nomor_seri_atau_qr')
+                ->limit($limit)
+                ->get()
+                ->filter(fn (self $item): bool => $item->isExtraSpecActive(self::EXTRA_FIELD_MAC));
+
+            $matches = $matches->concat($macMatches);
+        }
+
+        $textMatches = (clone $baseQuery)
+            ->where(function (Builder $q) use ($needle, $prefixedNeedle, $like): void {
+                $q->whereRaw('LOWER(nomor_seri_atau_qr) = ?', [$needle])
+                    ->orWhereRaw('LOWER(nomor_seri_atau_qr) = ?', [$prefixedNeedle])
+                    ->orWhereRaw('LOWER(nomor_seri_atau_qr) LIKE ?', [$like])
+                    ->orWhere(function (Builder $sn) use ($like): void {
+                        $sn->whereNotNull('serial_number_pabrik')
+                            ->whereRaw('LOWER(serial_number_pabrik) LIKE ?', [$like]);
+                    })
+                    ->orWhereHas('asset', function (Builder $aq) use ($like): void {
+                        $aq->whereRaw('LOWER(nama_alat) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(spesifikasi) LIKE ?', [$like]);
+                    });
+            })
+            ->orderBy('nomor_seri_atau_qr')
+            ->limit($limit)
+            ->get();
+
+        return $matches
+            ->concat($textMatches)
+            ->unique(fn (self $item) => $item->getKey())
+            ->take($limit)
+            ->mapWithKeys(fn (self $item): array => [$item->getKey() => $format($item)])
+            ->all();
+    }
+
+    /**
+     * @param  (callable(self): string)|null  $labelFormatter
+     */
+    public static function optionLabelFor(int|string|null $id, ?callable $labelFormatter = null): ?string
+    {
+        if (blank($id)) {
+            return null;
+        }
+
+        $item = static::query()->with('asset')->find($id);
+        if (! $item) {
+            return null;
+        }
+
+        $format = $labelFormatter ?? fn (self $u): string => $u->displayLabel();
+
+        return $format($item);
+    }
+
+    /**
+     * @param  array<int, int|string>  $ids
+     * @param  (callable(self): string)|null  $labelFormatter
+     * @return array<int|string, string>
+     */
+    public static function optionLabelsFor(array $ids, ?callable $labelFormatter = null): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $format = $labelFormatter ?? fn (self $u): string => $u->displayLabel();
+
+        return static::query()
+            ->with('asset')
+            ->whereIn('id', $ids)
+            ->get()
+            ->mapWithKeys(fn (self $item): array => [$item->getKey() => $format($item)])
+            ->all();
     }
 
     protected static function booted(): void

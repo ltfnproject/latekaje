@@ -94,18 +94,21 @@ class DamageTicketResource extends Resource
             Select::make('asset_item_id')
                 ->label('Unit Fisik Bermasalah')
                 ->searchable()
-                ->preload()
-                ->options(fn (): array => AssetItem::query()
-                    ->with('asset')
-                    ->where('status', '!=', AssetItem::STATUS_RETIRED)
-                    ->orderBy('nomor_seri_atau_qr')
-                    ->limit(500)
-                    ->get()
-                    ->mapWithKeys(fn (AssetItem $u): array => [
-                        $u->id => "{$u->nomor_seri_atau_qr} — ".($u->asset?->nama_alat ?? 'Unit')." ({$u->kondisi})",
-                    ])
-                    ->all())
-                ->helperText('Pilih unit fisik yang rusak (kondisi unit otomatis masuk karantina rusak).'),
+                ->options(fn (): array => AssetItem::searchSelectOptions(
+                    '',
+                    fn (Builder $q) => $q->where('status', '!=', AssetItem::STATUS_RETIRED),
+                    fn (AssetItem $u): string => "{$u->nomor_seri_atau_qr} — ".($u->asset?->nama_alat ?? 'Unit')." ({$u->kondisi})",
+                ))
+                ->getSearchResultsUsing(fn (string $search): array => AssetItem::searchSelectOptions(
+                    $search,
+                    fn (Builder $q) => $q->where('status', '!=', AssetItem::STATUS_RETIRED),
+                    fn (AssetItem $u): string => "{$u->nomor_seri_atau_qr} — ".($u->asset?->nama_alat ?? 'Unit')." ({$u->kondisi})",
+                ))
+                ->getOptionLabelUsing(fn (mixed $value): ?string => AssetItem::optionLabelFor(
+                    $value,
+                    fn (AssetItem $u): string => "{$u->nomor_seri_atau_qr} — ".($u->asset?->nama_alat ?? 'Unit')." ({$u->kondisi})",
+                ))
+                ->helperText('Ketik kode QR (boleh tanpa awalan TJKT-), S/N pabrik, MAC aktif, nama alat, atau spesifikasi. Kondisi unit otomatis masuk karantina rusak.'),
 
             Select::make('bulk_stock_id')
                 ->label('Atau Wadah Pinjam Massal (opsional)')

@@ -135,20 +135,21 @@ class AssetItemForm
             Select::make('parent_asset_item_id')
                 ->label('Terpasang pada Perangkat Induk (Opsional)')
                 ->searchable()
-                ->preload()
-                ->options(function (?AssetItem $record): array {
-                    return AssetItem::query()
-                        ->with('asset')
-                        ->when($record, fn ($q) => $q->whereKeyNot($record->getKey()))
-                        ->where('status', '!=', AssetItem::STATUS_RETIRED)
-                        ->orderBy('nomor_seri_atau_qr')
-                        ->limit(250)
-                        ->get()
-                        ->mapWithKeys(fn (AssetItem $item): array => [$item->getKey() => $item->displayLabel()])
-                        ->all();
-                })
+                ->options(fn (?AssetItem $record): array => AssetItem::searchSelectOptions(
+                    '',
+                    fn ($q) => $q
+                        ->when($record, fn ($inner) => $inner->whereKeyNot($record->getKey()))
+                        ->where('status', '!=', AssetItem::STATUS_RETIRED),
+                ))
+                ->getSearchResultsUsing(fn (string $search, ?AssetItem $record): array => AssetItem::searchSelectOptions(
+                    $search,
+                    fn ($q) => $q
+                        ->when($record, fn ($inner) => $inner->whereKeyNot($record->getKey()))
+                        ->where('status', '!=', AssetItem::STATUS_RETIRED),
+                ))
+                ->getOptionLabelUsing(fn (mixed $value): ?string => AssetItem::optionLabelFor($value))
                 ->visible(fn (Get $get): bool => $get('status') === AssetItem::STATUS_INSTALLED)
-                ->helperText('Isi jika komponen ini dipasang ke unit lain (cth: RAM/SSD dipasang ke PC-04).'),
+                ->helperText('Ketik kode QR (boleh tanpa awalan TJKT-), S/N pabrik, MAC aktif, nama alat, atau spesifikasi. Unit afkir tidak ditampilkan.'),
 
             TextInput::make('installed_note')
                 ->label('Catatan Pemasangan / Penghapusan')
