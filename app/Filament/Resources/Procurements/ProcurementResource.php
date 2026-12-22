@@ -521,6 +521,21 @@ class ProcurementResource extends Resource
                     ->label('Sumber Anggaran')
                     ->relationship('fundingSource', 'name')
                     ->preload(),
+
+                SelectFilter::make('qr_print_status')
+                    ->label('Status Cetak QR')
+                    ->options([
+                        'unprinted' => 'Ada QR Belum Dicetak',
+                        'printed' => 'Semua Tercetak',
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        return match ($data['value'] ?? null) {
+                            'unprinted' => $query->whereHas('assetItems', fn (Builder $q): Builder => $q->whereNull('qr_printed_at')),
+                            'printed' => $query->whereHas('assetItems')
+                                ->whereDoesntHave('assetItems', fn (Builder $q): Builder => $q->whereNull('qr_printed_at')),
+                            default => $query,
+                        };
+                    }),
             ])
             ->recordActions([
                 ViewAction::make()->label('Detail'),
@@ -534,8 +549,11 @@ class ProcurementResource extends Resource
                     ->visible(fn (Procurement $record): bool => $record->isGenerated()
                         && (int) ($record->asset_items_count ?? 0) > 0
                         && Gate::allows('print', AssetItem::class))
-                    ->url(fn (Procurement $record): string => route('print.qr', ['procurement_id' => $record->id]))
-                    ->openUrlInNewTab(),
+                    ->modalHeading(fn (Procurement $record): string => "Cetak QR — Batch {$record->batch_code}")
+                    ->modalDescription('Pilih jenis barang dan status cetak sebelum membuka halaman cetak. Tautan terbuka langsung di tab baru.')
+                    ->schema(fn (Procurement $record): array => self::printBatchQrFormSchema($record))
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('Tutup'),
 
                 Action::make('viewPhotos')
                     ->label('Foto')
@@ -613,6 +631,153 @@ class ProcurementResource extends Resource
                         }
                     }),
             ]);
+    }
+
+    /**
+     * Ringkasan jenis barang pada satu batch untuk filter & modal cetak QR (tanpa nominal harga).
+     *
+     * @return list<array{id: int, name: string, total_count: int, unprinted_count: int, default_preset: string}>
+     */
+    public static function batchAssetPrintSummary(Procurement $record): array
+    {
+        $items = AssetItem::query()
+            ->where('procurement_id', $record->getKey())
+            ->with('asset.category')
+            ->get();
+
+        return $items
+            ->groupBy('asset_id')
+            ->map(function ($group, $assetId): array {
+                /** @var AssetItem $first */
+                $first = $group->first();
+                $asset = $first->asset;
+                $name = (string) ($asset?->nama_alat ?? 'Alat Tanpa Nama');
+                $preset = (string) ($asset?->default_qr_preset ?: ($asset?->category?->default_qr_preset ?: 'medium_24'));
+
+                return [
+                    'id' => (int) $assetId,
+                    'name' => $name,
+                    'total_count' => $group->count(),
+                    'unprinted_count' => $group->whereNull('qr_printed_at')->count(),
+                    'default_preset' => $preset,
+                ];
+            })
+            ->sortBy(fn (array $row): string => mb_strtolower($row['name']))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Skema modal pilih barang & filter status cetak QR per batch (tanpa harga Rp).
+     *
+     * @return array<int, \Filament\Schemas\Components\Component>
+     */
+    public static function printBatchQrFormSchema(Procurement $record): array
+    {
+        $summary = self::batchAssetPrintSummary($record);
+        $summaryById = collect($summary)->keyBy('id');
+
+        $options = [];
+        $unprintedAssetIds = [];
+        $allAssetIds = [];
+        $totalUnprinted = 0;
+
+        foreach ($summary as $row) {
+            $key = (string) $row['id'];
+            $allAssetIds[] = $key;
+            $totalUnprinted += $row['unprinted_count'];
+
+            if ($row['unprinted_count'] > 0) {
+                $unprintedAssetIds[] = $key;
+                $options[$key] = "{$row['name']} ({$row['total_count']} unit · {$row['unprinted_count']} belum dicetak)";
+            } else {
+                $options[$key] = "{$row['name']} ({$row['total_count']} unit · Semua tercetak)";
+            }
+        }
+
+        $defaultAssetIds = $unprintedAssetIds !== [] ? $unprintedAssetIds : $allAssetIds;
+        $defaultOnlyUnprinted = $totalUnprinted > 0;
+        $totalAssetTypes = count($summary);
+
+        return [
+            CheckboxList::make('asset_ids')
+                ->label('Pilih Barang yang Mau Dicetak')
+                ->options($options)
+                ->default($defaultAssetIds)
+                ->bulkToggleable()
+                ->live()
+                ->helperText('Centang jenis barang tertentu atau gunakan Pilih Semua / Hapus Pilihan.'),
+
+            Toggle::make('only_unprinted')
+                ->label('Hanya yang belum dicetak saja')
+                ->default($defaultOnlyUnprinted)
+                ->live()
+                ->helperText('Aktifkan agar stiker yang sudah dicetak tidak ikut tercetak ulang.'),
+
+            Placeholder::make('print_preview_button')
+                ->hiddenLabel()
+                ->content(function (Get $get) use ($record, $summaryById, $totalAssetTypes): HtmlString {
+                    $rawSelected = $get('asset_ids');
+                    $selectedIds = collect(is_array($rawSelected) ? $rawSelected : [])
+                        ->map(fn ($id): int => (int) $id)
+                        ->filter(fn (int $id): bool => $id > 0 && $summaryById->has($id))
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    $onlyUnprinted = (bool) $get('only_unprinted');
+
+                    if ($selectedIds === []) {
+                        return new HtmlString(
+                            '<div class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">'
+                            .'Pilih minimal 1 barang untuk membuka halaman cetak QR.'
+                            .'</div>'
+                        );
+                    }
+
+                    $matchingCount = 0;
+                    foreach ($selectedIds as $id) {
+                        $row = $summaryById->get($id);
+                        $matchingCount += $onlyUnprinted ? (int) $row['unprinted_count'] : (int) $row['total_count'];
+                    }
+
+                    if ($matchingCount === 0) {
+                        return new HtmlString(
+                            '<div class="rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200">'
+                            ."Semua unit pada barang terpilih sudah dicetak — matikan tombol <strong>'Hanya yang belum dicetak saja'</strong> untuk cetak ulang."
+                            .'</div>'
+                        );
+                    }
+
+                    $params = ['procurement_id' => $record->getKey()];
+                    if (count($selectedIds) < $totalAssetTypes) {
+                        $params['asset_ids'] = implode(',', $selectedIds);
+                    }
+                    if ($onlyUnprinted) {
+                        $params['only_unprinted'] = 1;
+                    }
+
+                    $url = e(route('print.qr', $params));
+                    $scopeParts = [];
+                    $scopeParts[] = count($selectedIds) === $totalAssetTypes
+                        ? "Semua jenis barang ({$totalAssetTypes})"
+                        : count($selectedIds)." dari {$totalAssetTypes} jenis barang";
+                    $scopeParts[] = $onlyUnprinted ? 'Hanya belum dicetak' : 'Termasuk yang sudah dicetak';
+                    $scopeText = e(implode(' · ', $scopeParts));
+
+                    return new HtmlString(
+                        '<div class="flex flex-col gap-2 rounded-lg border border-amber-300/80 bg-amber-50/70 p-4 dark:border-amber-700/60 dark:bg-amber-950/30">'
+                        .'<div class="text-xs font-medium text-amber-900 dark:text-amber-200">'.$scopeText.'</div>'
+                        .'<div>'
+                        .'<a href="'.$url.'" target="_blank" rel="noopener noreferrer" '
+                        .'class="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400">'
+                        .'🖨️ Buka Halaman Cetak ('.$matchingCount.' unit)'
+                        .'</a>'
+                        .'</div>'
+                        .'</div>'
+                    );
+                }),
+        ];
     }
 
     /**

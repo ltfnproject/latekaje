@@ -27,8 +27,11 @@ class ViewProcurement extends ViewRecord
                 ->visible(fn (): bool => $this->record->isGenerated()
                     && $this->record->assetItems()->exists()
                     && Gate::allows('print', AssetItem::class))
-                ->url(fn (): string => route('print.qr', ['procurement_id' => $this->record->getKey()]))
-                ->openUrlInNewTab(),
+                ->modalHeading(fn (): string => "Cetak QR — Batch {$this->record->batch_code}")
+                ->modalDescription('Pilih jenis barang dan status cetak sebelum membuka halaman cetak. Tautan terbuka langsung di tab baru.')
+                ->schema(fn (): array => ProcurementResource::printBatchQrFormSchema($this->record))
+                ->modalSubmitAction(false)
+                ->modalCancelActionLabel('Tutup'),
 
             Action::make('transferPhotos')
                 ->label('Pindahkan / Salin Foto')

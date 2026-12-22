@@ -139,6 +139,11 @@ class PrintQrController extends Controller
             'unprintedTotal' => $resolved['unprintedTotal'],
             'activeMode' => $resolved['activeMode'],
             'procurement' => $resolved['procurement'],
+            'onlyUnprinted' => $resolved['onlyUnprinted'],
+            'selectedAssetIds' => $resolved['selectedAssetIds'],
+            'batchTotalCount' => $resolved['batchTotalCount'],
+            'batchUnprintedCount' => $resolved['batchUnprintedCount'],
+            'batchAssets' => $resolved['batchAssets'],
             'presets' => self::PRESETS,
             'outputs' => self::OUTPUTS,
             'activePreset' => $activePreset,
@@ -532,6 +537,11 @@ class PrintQrController extends Controller
      *   contextLabel: string,
      *   unprintedTotal: int,
      *   procurement: Procurement|null,
+     *   onlyUnprinted: bool,
+     *   selectedAssetIds: list<int>,
+     *   batchTotalCount: int,
+     *   batchUnprintedCount: int,
+     *   batchAssets: list<array{id: int, name: string, total_count: int, unprinted_count: int, default_preset: string}>,
      *   models: Collection,
      *   labels: Collection<int, array<string, mixed>>
      * }
@@ -543,6 +553,10 @@ class PrintQrController extends Controller
         $ids = (string) $request->query('ids', 'all');
         $procurementId = $request->query('procurement_id');
         $onlyUnprinted = $request->boolean('only_unprinted', false);
+        $rawAssetIds = trim((string) $request->query('asset_ids', $request->query('asset_id', '')));
+        $selectedAssetIds = ($rawAssetIds !== '' && $rawAssetIds !== 'all')
+            ? array_values(array_unique($this->parseIds($rawAssetIds)))
+            : [];
 
         if ($type === 'kit') {
             $query = Kit::query()->with(['location', 'items.assetItem.asset', 'items.bulkStock.asset'])->orderByDesc('id');
@@ -587,6 +601,11 @@ class PrintQrController extends Controller
                 'contextLabel' => $contextLabel,
                 'unprintedTotal' => Kit::whereNull('qr_printed_at')->count(),
                 'procurement' => null,
+                'onlyUnprinted' => false,
+                'selectedAssetIds' => [],
+                'batchTotalCount' => 0,
+                'batchUnprintedCount' => 0,
+                'batchAssets' => [],
                 'models' => $kits,
                 'labels' => $labels,
             ];
@@ -635,6 +654,11 @@ class PrintQrController extends Controller
                 'contextLabel' => $contextLabel,
                 'unprintedTotal' => BulkStock::whereNull('qr_printed_at')->count(),
                 'procurement' => null,
+                'onlyUnprinted' => false,
+                'selectedAssetIds' => [],
+                'batchTotalCount' => 0,
+                'batchUnprintedCount' => 0,
+                'batchAssets' => [],
                 'models' => $stocks,
                 'labels' => $labels,
             ];
@@ -645,15 +669,60 @@ class PrintQrController extends Controller
             ->orderByDesc('id');
 
         $procurement = null;
+        $batchTotalCount = 0;
+        $batchUnprintedCount = 0;
+        $batchAssets = [];
         $contextLabel = 'Semua Unit';
         $activeMode = $ids;
+        $hasInvalidAssetFilter = ($rawAssetIds !== '' && $rawAssetIds !== 'all' && $selectedAssetIds === []);
 
         if (filled($procurementId) && ctype_digit((string) $procurementId)) {
             $procurement = Procurement::find((int) $procurementId);
             if ($procurement) {
+                $batchItems = AssetItem::query()
+                    ->where('procurement_id', $procurement->id)
+                    ->with('asset.category')
+                    ->get();
+
+                $batchTotalCount = $batchItems->count();
+                $batchUnprintedCount = $batchItems->whereNull('qr_printed_at')->count();
+                $batchAssets = $batchItems
+                    ->groupBy('asset_id')
+                    ->map(function (Collection $group, $assetId): array {
+                        /** @var AssetItem $first */
+                        $first = $group->first();
+                        $asset = $first->asset;
+                        $name = (string) ($asset?->nama_alat ?? __('units.print_default_tool'));
+                        $preset = (string) ($asset?->default_qr_preset ?: ($asset?->category?->default_qr_preset ?: 'medium_24'));
+
+                        return [
+                            'id' => (int) $assetId,
+                            'name' => $name,
+                            'total_count' => $group->count(),
+                            'unprinted_count' => $group->whereNull('qr_printed_at')->count(),
+                            'default_preset' => $preset,
+                        ];
+                    })
+                    ->sortBy(fn (array $row): string => mb_strtolower($row['name']))
+                    ->values()
+                    ->all();
+
                 $query->where('procurement_id', $procurement->id);
                 $contextLabel = "Batch {$procurement->batch_code}";
                 $activeMode = 'batch';
+
+                if ($hasInvalidAssetFilter) {
+                    $query->whereRaw('1 = 0');
+                } elseif ($selectedAssetIds !== []) {
+                    $query->whereIn('asset_id', $selectedAssetIds);
+                    if (count($selectedAssetIds) === 1) {
+                        $matched = collect($batchAssets)->firstWhere('id', $selectedAssetIds[0]);
+                        $contextLabel .= ' · '.($matched['name'] ?? '1 Jenis Barang');
+                    } else {
+                        $contextLabel .= ' · '.count($selectedAssetIds).' Jenis Barang';
+                    }
+                }
+
                 if ($onlyUnprinted) {
                     $query->whereNull('qr_printed_at');
                     $contextLabel .= ' (Belum Dicetak)';
@@ -672,6 +741,17 @@ class PrintQrController extends Controller
                 $query->whereIn('id', $idList);
             }
             $contextLabel = 'Unit Terpilih';
+        }
+
+        if ($procurement === null) {
+            if ($hasInvalidAssetFilter) {
+                $query->whereRaw('1 = 0');
+            } elseif ($selectedAssetIds !== []) {
+                $query->whereIn('asset_id', $selectedAssetIds);
+                $contextLabel .= count($selectedAssetIds) === 1
+                    ? ' · 1 Jenis Barang'
+                    : ' · '.count($selectedAssetIds).' Jenis Barang';
+            }
         }
 
         $items = $query->get();
@@ -701,6 +781,11 @@ class PrintQrController extends Controller
             'contextLabel' => $contextLabel,
             'unprintedTotal' => AssetItem::whereNull('qr_printed_at')->count(),
             'procurement' => $procurement,
+            'onlyUnprinted' => $procurement !== null ? $onlyUnprinted : false,
+            'selectedAssetIds' => $selectedAssetIds,
+            'batchTotalCount' => $batchTotalCount,
+            'batchUnprintedCount' => $batchUnprintedCount,
+            'batchAssets' => $batchAssets,
             'models' => $items,
             'labels' => $labels,
         ];

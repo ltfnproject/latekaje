@@ -4,7 +4,10 @@ namespace App\Filament\Resources\Procurements\RelationManagers;
 
 use App\Filament\Resources\AssetItems\AssetItemResource;
 use App\Filament\Resources\AssetItems\Tables\AssetItemsTable;
+use App\Filament\Resources\Procurements\ProcurementResource;
+use App\Models\Asset;
 use App\Models\AssetItem;
+use App\Services\ActivityLogger;
 use App\Services\GovernanceService;
 use App\Services\ProcurementService;
 use Filament\Actions\Action;
@@ -14,9 +17,11 @@ use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
@@ -104,14 +109,55 @@ class AssetItemsRelationManager extends RelationManager
                     ->visible(fn (): bool => (bool) auth()->user()?->canViewFinancials())
                     ->toggleable(),
             ])
+            ->filters([
+                SelectFilter::make('asset_id')
+                    ->label('Nama / Jenis Barang')
+                    ->options(fn (): array => Asset::query()
+                        ->whereIn('id', $this->getOwnerRecord()->assetItems()->select('asset_id'))
+                        ->orderBy('nama_alat')
+                        ->pluck('nama_alat', 'id')
+                        ->all())
+                    ->searchable(),
+
+                SelectFilter::make('qr_print_status')
+                    ->label('Status Cetak QR')
+                    ->options([
+                        'unprinted' => 'Belum Dicetak',
+                        'printed' => 'Sudah Dicetak',
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        return match ($data['value'] ?? null) {
+                            'unprinted' => $query->whereNull('qr_printed_at'),
+                            'printed' => $query->whereNotNull('qr_printed_at'),
+                            default => $query,
+                        };
+                    }),
+            ])
             ->headerActions([
                 Action::make('printBatchQr')
-                    ->label('Cetak Semua QR Batch Ini')
+                    ->label('Cetak QR Batch Ini')
                     ->icon('heroicon-o-printer')
                     ->color('primary')
                     ->visible(fn (): bool => Gate::allows('print', AssetItem::class)
                         && $this->getOwnerRecord()->assetItems()->exists())
-                    ->url(fn (): string => route('print.qr', ['procurement_id' => $this->getOwnerRecord()->getKey()]))
+                    ->modalHeading(fn (): string => "Cetak QR — Batch {$this->getOwnerRecord()->batch_code}")
+                    ->modalDescription('Pilih jenis barang dan status cetak sebelum membuka halaman cetak. Tautan terbuka langsung di tab baru.')
+                    ->schema(fn (): array => ProcurementResource::printBatchQrFormSchema($this->getOwnerRecord()))
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('Tutup'),
+
+                Action::make('printUnprintedBatchQr')
+                    ->label('Cetak Belum Dicetak')
+                    ->icon('heroicon-o-qr-code')
+                    ->color('warning')
+                    ->badge(fn (): int => $this->getOwnerRecord()->assetItems()->whereNull('qr_printed_at')->count())
+                    ->badgeColor('warning')
+                    ->visible(fn (): bool => Gate::allows('print', AssetItem::class)
+                        && $this->getOwnerRecord()->assetItems()->whereNull('qr_printed_at')->exists())
+                    ->url(fn (): string => route('print.qr', [
+                        'procurement_id' => $this->getOwnerRecord()->getKey(),
+                        'only_unprinted' => 1,
+                    ]))
                     ->openUrlInNewTab(),
 
                 Action::make('attachUnassignedUnits')
@@ -227,6 +273,61 @@ class AssetItemsRelationManager extends RelationManager
             ])
             ->bulkActions([
                 BulkActionGroup::make([
+                    BulkAction::make('printBulkQr')
+                        ->label('Cetak QR Terpilih')
+                        ->icon('heroicon-o-qr-code')
+                        ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                        ->action(fn (Collection $records) => redirect()->away(
+                            route('print.qr', ['ids' => $records->pluck('id')->implode(',')])
+                        ))
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('markBulkPrinted')
+                        ->label('Tandai Sudah Dicetak')
+                        ->icon('heroicon-o-check-badge')
+                        ->color('success')
+                        ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                        ->action(function (Collection $records): void {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            $ids = $records->pluck('id')->all();
+                            $updated = AssetItem::whereIn('id', $ids)->update([
+                                'qr_printed_at' => now(),
+                                'qr_print_count' => DB::raw('CASE WHEN qr_print_count = 0 THEN 1 ELSE qr_print_count END'),
+                            ]);
+
+                            ActivityLogger::log(
+                                'asset_item.qr_printed',
+                                "Menandai {$updated} unit terpilih pada batch {$this->getOwnerRecord()->batch_code} sebagai Sudah Dicetak QR",
+                                $this->getOwnerRecord(),
+                                ['count' => $updated, 'ids' => array_slice($ids, 0, 50)],
+                            );
+
+                            Notification::make()
+                                ->title("{$updated} unit ditandai Sudah Dicetak")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('markBulkUnprinted')
+                        ->label('Tandai Belum Dicetak')
+                        ->icon('heroicon-o-arrow-path')
+                        ->color('warning')
+                        ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                        ->action(function (Collection $records): void {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            $ids = $records->pluck('id')->all();
+                            $updated = AssetItem::whereIn('id', $ids)->update(['qr_printed_at' => null]);
+
+                            Notification::make()
+                                ->title("{$updated} unit direset ke Belum Dicetak")
+                                ->info()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
                     BulkAction::make('reassignBatchBulk')
                         ->label('Pindah / Lepas Batch')
                         ->icon('heroicon-o-arrows-right-left')

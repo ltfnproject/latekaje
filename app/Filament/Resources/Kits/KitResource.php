@@ -8,16 +8,23 @@ use App\Filament\Resources\Kits\Pages\ListKits;
 use App\Filament\Resources\Kits\RelationManagers\KitItemsRelationManager;
 use App\Models\AssetItem;
 use App\Models\Kit;
+use App\Models\Loan;
+use App\Models\LoanItem;
 use App\Models\Location;
+use App\Services\ActivityLogger;
 use App\Services\AssetCodeGenerator;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
+use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
@@ -27,6 +34,8 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class KitResource extends Resource
@@ -207,9 +216,224 @@ class KitResource extends Resource
                     ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
                     ->url(fn (Kit $record): string => route('print.qr', ['type' => 'kit', 'ids' => $record->id, 'preset' => 'medium_24']))
                     ->openUrlInNewTab(),
+                Action::make('toggleQrPrinted')
+                    ->label(fn (Kit $record): string => $record->isQrPrinted()
+                        ? __('units.mark_unprinted')
+                        : __('units.mark_printed'))
+                    ->icon(fn (Kit $record): string => $record->isQrPrinted()
+                        ? 'heroicon-o-arrow-path'
+                        : 'heroicon-o-check-badge')
+                    ->color(fn (Kit $record): string => $record->isQrPrinted() ? 'warning' : 'success')
+                    ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                    ->action(function (Kit $record): void {
+                        abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                        if ($record->isQrPrinted()) {
+                            $record->update(['qr_printed_at' => null]);
+                            Notification::make()->title('Status cetak kit direset ke Belum Dicetak')->info()->send();
+                        } else {
+                            $record->update([
+                                'qr_printed_at' => now(),
+                                'qr_print_count' => max(1, (int) $record->qr_print_count + 1),
+                            ]);
+
+                            ActivityLogger::log(
+                                'kit.qr_printed',
+                                "Menandai Kit Custom {$record->code} sebagai Sudah Dicetak QR",
+                                $record,
+                                ['count' => 1, 'ids' => [$record->getKey()]],
+                            );
+
+                            Notification::make()->title('Kit ditandai Sudah Dicetak')->success()->send();
+                        }
+                    }),
                 EditAction::make()->label('Kelola Isi & Edit'),
-                DeleteAction::make()->label(__('common.delete')),
-            ]);
+                DeleteAction::make()
+                    ->label(__('common.delete'))
+                    ->before(function (DeleteAction $action, Kit $record): void {
+                        $hasActiveLoan = LoanItem::query()
+                            ->where('source_kit_id', $record->getKey())
+                            ->whereHas('loan', fn (Builder $q) => $q->whereIn('status', [
+                                Loan::STATUS_ACTIVE,
+                                Loan::STATUS_PENDING_APPROVAL,
+                                Loan::STATUS_PENDING_VERIFICATION,
+                            ]))
+                            ->exists();
+
+                        if ($hasActiveLoan) {
+                            Notification::make()
+                                ->title("Kit {$record->code} tidak dapat dihapus")
+                                ->body('Kit ini masih terikat pada peminjaman aktif / menunggu ACC / menunggu verifikasi.')
+                                ->warning()
+                                ->persistent()
+                                ->send();
+
+                            $action->halt();
+                        }
+                    }),
+            ])
+            ->bulkActions([
+                BulkActionGroup::make([
+                    BulkAction::make('printBulkQr')
+                        ->label('Cetak QR Terpilih')
+                        ->icon('heroicon-o-qr-code')
+                        ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                        ->action(fn (Collection $records) => redirect()->away(
+                            route('print.qr', [
+                                'type' => 'kit',
+                                'ids' => $records->pluck('id')->implode(','),
+                                'preset' => 'medium_24',
+                            ])
+                        ))
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('markBulkPrinted')
+                        ->label('Tandai Sudah Dicetak')
+                        ->icon('heroicon-o-check-badge')
+                        ->color('success')
+                        ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                        ->action(function (Collection $records): void {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            $ids = $records->pluck('id')->all();
+                            $updated = Kit::whereIn('id', $ids)->update([
+                                'qr_printed_at' => now(),
+                                'qr_print_count' => DB::raw('CASE WHEN qr_print_count = 0 THEN 1 ELSE qr_print_count END'),
+                            ]);
+
+                            ActivityLogger::log(
+                                'kit.qr_printed',
+                                "Menandai {$updated} Kit Custom terpilih sebagai Sudah Dicetak QR",
+                                null,
+                                ['count' => $updated, 'ids' => array_slice($ids, 0, 50)],
+                            );
+
+                            Notification::make()
+                                ->title("{$updated} kit ditandai Sudah Dicetak")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('markBulkUnprinted')
+                        ->label('Tandai Belum Dicetak (Cetak Ulang)')
+                        ->icon('heroicon-o-arrow-path')
+                        ->color('warning')
+                        ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
+                        ->action(function (Collection $records): void {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            $ids = $records->pluck('id')->all();
+                            $updated = Kit::whereIn('id', $ids)->update(['qr_printed_at' => null]);
+
+                            Notification::make()
+                                ->title("{$updated} kit direset ke Belum Dicetak")
+                                ->info()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('pindahRuanganMassal')
+                        ->label('Pindah Ruangan Massal')
+                        ->icon('heroicon-o-map-pin')
+                        ->visible(fn (): bool => in_array(auth()->user()?->role, ['superadmin', 'admin', 'staff'], true))
+                        ->form([
+                            Select::make('location_id')
+                                ->label(__('units.target_location_label'))
+                                ->relationship('location', 'label')
+                                ->searchable()
+                                ->preload()
+                                ->required(),
+                            TextInput::make('storage_spot')
+                                ->label('Titik Simpan Baru (Opsional)')
+                                ->maxLength(120),
+                        ])
+                        ->action(function (Collection $records, array $data): void {
+                            abort_unless(in_array(auth()->user()?->role, ['superadmin', 'admin', 'staff'], true), 403);
+
+                            $locationId = (int) $data['location_id'];
+                            $update = ['location_id' => $locationId];
+                            if (filled($data['storage_spot'] ?? null)) {
+                                $update['storage_spot'] = trim((string) $data['storage_spot']);
+                            }
+
+                            $ids = $records->pluck('id')->all();
+                            $updated = Kit::whereIn('id', $ids)->update($update);
+                            $locationLabel = Location::whereKey($locationId)->value('label') ?? '#'.$locationId;
+
+                            ActivityLogger::log(
+                                'kit.moved_bulk',
+                                "Memindahkan {$updated} Kit Custom secara massal ke {$locationLabel}",
+                                null,
+                                [
+                                    'count' => $updated,
+                                    'location_id' => $locationId,
+                                    'storage_spot' => $update['storage_spot'] ?? null,
+                                    'ids' => array_slice($ids, 0, 50),
+                                ],
+                            );
+
+                            Notification::make()
+                                ->title("{$updated} kit dipindahkan ke {$locationLabel}")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    DeleteBulkAction::make()
+                        ->label(__('common.delete'))
+                        ->visible(fn (): bool => in_array(auth()->user()?->role, ['superadmin', 'admin'], true))
+                        ->action(function (Collection $records): void {
+                            abort_unless(in_array(auth()->user()?->role, ['superadmin', 'admin'], true), 403);
+
+                            $kitIds = $records->pluck('id')->all();
+                            $blockedIds = LoanItem::query()
+                                ->whereIn('source_kit_id', $kitIds)
+                                ->whereHas('loan', fn (Builder $q) => $q->whereIn('status', [
+                                    Loan::STATUS_ACTIVE,
+                                    Loan::STATUS_PENDING_APPROVAL,
+                                    Loan::STATUS_PENDING_VERIFICATION,
+                                ]))
+                                ->pluck('source_kit_id')
+                                ->filter()
+                                ->map(fn ($id): int => (int) $id)
+                                ->unique()
+                                ->all();
+
+                            $blockedKits = $records->filter(fn (Kit $kit): bool => in_array((int) $kit->getKey(), $blockedIds, true));
+                            $deletableKits = $records->reject(fn (Kit $kit): bool => in_array((int) $kit->getKey(), $blockedIds, true));
+
+                            $deletedCount = 0;
+                            foreach ($deletableKits as $kit) {
+                                $kit->delete();
+                                $deletedCount++;
+                            }
+
+                            if ($blockedKits->isNotEmpty()) {
+                                $codes = $blockedKits->pluck('code')->implode(', ');
+                                $body = "Kit tidak dihapus karena masih terikat pada peminjaman aktif / menunggu ACC / menunggu verifikasi: {$codes}.";
+                                if ($deletedCount > 0) {
+                                    $body = "{$deletedCount} kit berhasil dihapus. ".$body;
+                                }
+
+                                Notification::make()
+                                    ->title('Sebagian atau seluruh kit dilindungi dari penghapusan')
+                                    ->body($body)
+                                    ->warning()
+                                    ->persistent()
+                                    ->send();
+                            } elseif ($deletedCount > 0) {
+                                Notification::make()
+                                    ->title("{$deletedCount} kit berhasil dihapus")
+                                    ->success()
+                                    ->send();
+                            }
+                        })
+                        ->deselectRecordsAfterCompletion(),
+                ]),
+            ])
+            ->paginated([10, 25, 50, 100, 'all'])
+            ->defaultPaginationPageOption(25);
     }
 
     public static function getRelations(): array

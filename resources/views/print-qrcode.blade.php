@@ -575,18 +575,29 @@
                         Semua Wadah
                     </a>
                 @else
-                    <a href="{{ route('print.qr', array_merge(['ids' => 'unprinted'], $tabExtras)) }}"
-                       class="btn {{ $activeMode === 'unprinted' ? 'btn-tab-active' : '' }}">
-                        Belum Dicetak ({{ $unprintedTotal }})
-                    </a>
-                    <a href="{{ route('print.qr', array_merge(['ids' => 'all'], $tabExtras)) }}"
-                       class="btn {{ $activeMode === 'all' ? 'btn-tab-active' : '' }}">
-                        Semua Unit
-                    </a>
                     @if ($procurement)
-                        <a href="{{ route('print.qr', array_merge(['procurement_id' => $procurement->id, 'only_unprinted' => 1], $tabExtras)) }}"
-                           class="btn">
-                            Hanya Belum Dicetak di Batch Ini
+                        @php
+                            $batchBaseParams = array_filter([
+                                'procurement_id' => $procurement->id,
+                                'asset_ids' => $selectedAssetIds !== [] ? implode(',', $selectedAssetIds) : null,
+                            ], fn ($v) => $v !== null);
+                        @endphp
+                        <a href="{{ route('print.qr', array_merge($batchBaseParams, ['only_unprinted' => 1], $tabExtras)) }}"
+                           class="btn {{ $onlyUnprinted ? 'btn-tab-active' : '' }}">
+                            Belum Dicetak di Batch ({{ $batchUnprintedCount }})
+                        </a>
+                        <a href="{{ route('print.qr', array_merge($batchBaseParams, ['only_unprinted' => 0], $tabExtras)) }}"
+                           class="btn {{ ! $onlyUnprinted ? 'btn-tab-active' : '' }}">
+                            Semua di Batch ({{ $batchTotalCount }})
+                        </a>
+                    @else
+                        <a href="{{ route('print.qr', array_merge(['ids' => 'unprinted'], $tabExtras)) }}"
+                           class="btn {{ $activeMode === 'unprinted' ? 'btn-tab-active' : '' }}">
+                            Belum Dicetak ({{ $unprintedTotal }})
+                        </a>
+                        <a href="{{ route('print.qr', array_merge(['ids' => 'all'], $tabExtras)) }}"
+                           class="btn {{ $activeMode === 'all' ? 'btn-tab-active' : '' }}">
+                            Semua Unit
                         </a>
                     @endif
                 @endif
@@ -610,6 +621,38 @@
                 @endif
             </div>
         </div>
+
+        @if ($procurement && count($batchAssets) >= 1)
+            @php
+                $assetPillExtras = array_filter([
+                    'procurement_id' => $procurement->id,
+                    'only_unprinted' => $onlyUnprinted ? 1 : 0,
+                    'output' => $activeOutput,
+                    'show_location' => $hasExplicitShowLocation ? ($showLocation ? '1' : '0') : null,
+                ], fn ($v) => $v !== null);
+            @endphp
+            <div class="preset-bar">
+                <div class="preset-pills">
+                    <span class="bar-label">Pilih Barang di Batch Ini:</span>
+                    <a href="{{ route('print.qr', $assetPillExtras) }}"
+                       class="btn {{ $selectedAssetIds === [] ? 'btn-tab-active' : '' }}">
+                        Semua Barang
+                    </a>
+                    @foreach ($batchAssets as $bAsset)
+                        @php
+                            $isAssetActive = in_array($bAsset['id'], $selectedAssetIds, true);
+                            $pillCountLabel = $onlyUnprinted
+                                ? $bAsset['unprinted_count'].'/'.$bAsset['total_count']
+                                : (string) $bAsset['total_count'];
+                        @endphp
+                        <a href="{{ route('print.qr', array_merge($assetPillExtras, ['asset_ids' => $bAsset['id']])) }}"
+                           class="btn {{ $isAssetActive ? 'btn-tab-active' : '' }}">
+                            {{ $bAsset['name'] }} ({{ $pillCountLabel }})
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        @endif
 
         <div class="preset-bar">
             <div class="preset-pills">
@@ -706,7 +749,11 @@
         <div class="empty-box no-print">
             <strong>{{ __('units.print_empty') }}</strong>
             <p style="margin-top: 6px; font-size: 13px;">
-                Semua stiker QR pada filter ini sudah berstatus <em>Sudah Dicetak</em>. Gunakan tombol <strong>Semua Unit</strong> di atas atau pilih <em>Tandai Belum Dicetak</em> di menu Data Unit/QR untuk cetak ulang.
+                @if ($procurement)
+                    Semua stiker QR pada pilihan barang ini sudah berstatus <em>Sudah Dicetak</em>. Klik <strong>Semua di Batch</strong> atau <strong>Semua Barang</strong> di atas untuk melihat unit lain / cetak ulang.
+                @else
+                    Semua stiker QR pada filter ini sudah berstatus <em>Sudah Dicetak</em>. Gunakan tombol <strong>Semua Unit</strong> di atas atau pilih <em>Tandai Belum Dicetak</em> di menu Data Unit/QR untuk cetak ulang.
+                @endif
             </p>
         </div>
     @else
