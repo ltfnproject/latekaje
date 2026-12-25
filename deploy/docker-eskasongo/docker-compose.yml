@@ -15,15 +15,16 @@ services:
       WEB_DOCUMENT_ROOT: /var/www/html/public
       WEB_DOCUMENT_INDEX: index.php
       PHP_MEMORY_LIMIT: 256M
-      PHP_MAX_EXECUTION_TIME: 120
-      PHP_POST_MAX_SIZE: 16M
-      PHP_UPLOAD_MAX_FILESIZE: 16M
+      PHP_MAX_EXECUTION_TIME: 180
+      # 100M mendukung upload rilis LATEKAJE-Agent.exe self-contained (otomatis mengatur Nginx client_max_body_size)
+      PHP_POST_MAX_SIZE: 100M
+      PHP_UPLOAD_MAX_FILESIZE: 100M
       FPM_PM_MAX_CHILDREN: "5"
       TZ: Asia/Jakarta
     volumes:
       - ./src:/var/www/html
     tmpfs:
-      - /tmp:size=64m
+      - /tmp:size=128m
     labels:
       domain: "inv.tjkt.smkw9jepara.sch.id"
       pic: "lutfi0711"
