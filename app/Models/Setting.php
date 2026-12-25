@@ -15,6 +15,7 @@ class Setting extends Model
         'webhook_secret',
         'webhook_pass',
         'wa_meta_access_token',
+        'agent_technician_pin_hash',
     ];
 
     private const ENCRYPTED_PREFIX = 'enc::';

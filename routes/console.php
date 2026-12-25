@@ -18,3 +18,5 @@ Schedule::command('recap:unreturned --send')->dailyAt(
         }
     })()
 );
+
+Schedule::command('device-agent:prune-logs')->dailyAt('03:15');

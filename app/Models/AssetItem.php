@@ -172,6 +172,16 @@ class AssetItem extends Model
         return $this->hasMany(DamageTicket::class)->latest('id');
     }
 
+    public function deviceClient(): HasOne
+    {
+        return $this->hasOne(DeviceClient::class);
+    }
+
+    public function deviceUsageSessions(): HasMany
+    {
+        return $this->hasMany(DeviceUsageSession::class)->latest('started_at');
+    }
+
     public function isInstalled(): bool
     {
         return $this->status === self::STATUS_INSTALLED;

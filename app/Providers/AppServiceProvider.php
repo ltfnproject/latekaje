@@ -5,8 +5,11 @@ namespace App\Providers;
 use App\Auth\CodeUserProvider;
 use App\Models\User;
 use App\Support\Acl;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\URL; // 🟢 Wajib import class URL ini di atas!
 
@@ -55,6 +58,12 @@ class AppServiceProvider extends ServiceProvider
             }
 
             return null;
+        });
+
+        RateLimiter::for('device-api', function (Request $request) {
+            $deviceClient = $request->attributes->get('device_client');
+
+            return Limit::perMinute(60)->by($deviceClient?->id ?? $request->ip());
         });
 
         // 🟢 Paksa semua asset, link, dan request AJAX (Livewire) menggunakan HTTPS di server
