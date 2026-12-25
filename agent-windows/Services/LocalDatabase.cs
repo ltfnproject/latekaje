@@ -9,7 +9,14 @@ namespace LatekajeAgent.Services
 {
     public sealed class LocalDatabase
     {
-        private const string ProgramDataDir = @"C:\ProgramData\LATEKAJE-Agent";
+        private const string ProgramDataDbDir = @"C:\ProgramData\LATEKAJE-Agent\data";
+        private static readonly string[] SqliteFileNames = new[]
+        {
+            "agent.db",
+            "agent.db-wal",
+            "agent.db-shm",
+        };
+
         private readonly object _lock = new object();
         private readonly string _connectionString;
 
@@ -17,29 +24,49 @@ namespace LatekajeAgent.Services
 
         public LocalDatabase()
         {
-            string dataDir = ResolveWritableDataDirectory();
-            DatabasePath = Path.Combine(dataDir, "agent.db");
-            _connectionString = new SqliteConnectionStringBuilder
+            if (TryEnsureWritable(ProgramDataDbDir))
             {
-                DataSource = DatabasePath,
-                Mode = SqliteOpenMode.ReadWriteCreate,
-                Cache = SqliteCacheMode.Shared,
-            }.ToString();
+                string primaryDbPath = Path.Combine(ProgramDataDbDir, "agent.db");
+                string primaryConnStr = BuildConnectionString(primaryDbPath);
 
-            InitializeSchema();
-        }
-
-        private static string ResolveWritableDataDirectory()
-        {
-            if (TryEnsureWritable(ProgramDataDir))
-            {
-                return ProgramDataDir;
+                try
+                {
+                    DatabasePath = primaryDbPath;
+                    _connectionString = primaryConnStr;
+                    InitializeSchema();
+                    return;
+                }
+                catch (SqliteException)
+                {
+                    // Fallback to LocalAppData if SQLite/WAL cannot write to ProgramData\data
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Fallback to LocalAppData
+                }
+                catch (IOException)
+                {
+                    // Fallback to LocalAppData
+                }
             }
 
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string fallbackDir = Path.Combine(localAppData, "LATEKAJE-Agent");
             Directory.CreateDirectory(fallbackDir);
-            return fallbackDir;
+
+            DatabasePath = Path.Combine(fallbackDir, "agent.db");
+            _connectionString = BuildConnectionString(DatabasePath);
+            InitializeSchema();
+        }
+
+        private static string BuildConnectionString(string databasePath)
+        {
+            return new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Cache = SqliteCacheMode.Shared,
+            }.ToString();
         }
 
         private static bool TryEnsureWritable(string directoryPath)
@@ -50,6 +77,18 @@ namespace LatekajeAgent.Services
                 string probe = Path.Combine(directoryPath, ".write_test_" + Guid.NewGuid().ToString("N"));
                 File.WriteAllText(probe, "ok");
                 File.Delete(probe);
+
+                foreach (string fileName in SqliteFileNames)
+                {
+                    string filePath = Path.Combine(directoryPath, fileName);
+                    if (!File.Exists(filePath))
+                    {
+                        continue;
+                    }
+
+                    using var fs = File.Open(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+                }
+
                 return true;
             }
             catch

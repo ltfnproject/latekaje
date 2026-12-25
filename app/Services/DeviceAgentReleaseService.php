@@ -303,6 +303,7 @@ if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Adm
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $InstallDir  = "C:\Program Files\LATEKAJE-Agent"
 $DataDir     = "C:\ProgramData\LATEKAJE-Agent"
+$DbDataDir   = Join-Path $DataDir "data"
 $TargetExe   = Join-Path $InstallDir "LATEKAJE-Agent.exe"
 $TargetCfg   = Join-Path $DataDir "config.json"
 $TaskName    = "LATEKAJE-Lab-Agent"
@@ -312,9 +313,19 @@ Write-Host "=== Memasang LATEKAJE Lab Agent ===" -ForegroundColor Cyan
 # 2. Hentikan proses lama jika sedang berjalan
 Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-# 3. Siapkan folder tujuan
+# 3. Siapkan folder tujuan & subfolder data SQLite
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $DbDataDir -Force | Out-Null
+
+# Atur izin NTFS universal (SID *S-1-5-32-545 = BUILTIN\Users)
+# - Root DataDir: hanya baca/eksekusi (RX) agar config.json aman dari edit/hapus siswa
+# - Subfolder data: Modify (M) penuh agar SQLite (agent.db, -wal, -shm) dapat ditulis oleh semua user setelah restart
+icacls "$DataDir" /grant "*S-1-5-32-545:(RX)" | Out-Null
+icacls "$DbDataDir" /grant "*S-1-5-32-545:(OI)(CI)M" /T | Out-Null
+Get-ChildItem -Path $DataDir -Filter "agent.db*" -File -ErrorAction SilentlyContinue | ForEach-Object {
+    icacls "$($_.FullName)" /grant "*S-1-5-32-545:M" | Out-Null
+}
 
 # 4. Salin binary LATEKAJE-Agent.exe bila tersedia di folder paket
 $SourceExe = Join-Path $ScriptDir "LATEKAJE-Agent.exe"
@@ -329,9 +340,12 @@ if (Test-Path $SourceExe) {
 $SourceCfg = Join-Path $ScriptDir "config.json"
 if (Test-Path $SourceCfg) {
     Copy-Item -Path $SourceCfg -Destination $TargetCfg -Force
+    icacls "$TargetCfg" /grant "*S-1-5-32-545:R" | Out-Null
     Write-Host "[OK] config.json terpasang di $TargetCfg" -ForegroundColor Green
 } elseif (-not (Test-Path $TargetCfg)) {
     Write-Host "[WARN] config.json tidak ditemukan di folder paket maupun $TargetCfg" -ForegroundColor Yellow
+} else {
+    icacls "$TargetCfg" /grant "*S-1-5-32-545:R" | Out-Null
 }
 
 # 6. Daftarkan Windows Task Scheduler (At Log On, non-blocking)
@@ -344,9 +358,15 @@ if (Test-Path $TargetExe) {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Description "LATEKAJE Lab Agent - Inventaris TJKT SMK Walisongo Pecangaan" -Force | Out-Null
     Write-Host "[OK] Windows Task Scheduler '$TaskName' terdaftar (At Log On)." -ForegroundColor Green
 
-    # 7. Jalankan agent sekarang
-    Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir
-    Write-Host "[OK] LATEKAJE-Agent dijalankan." -ForegroundColor Green
+    # 7. Jalankan agent sekarang melalui Task Scheduler agar konteks hak akses konsisten
+    try {
+        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        Write-Host "[OK] LATEKAJE-Agent dijalankan melalui Task Scheduler." -ForegroundColor Green
+    } catch {
+        Write-Host "[WARN] Gagal memulai via Task Scheduler ($($_.Exception.Message)), menjalankan langsung..." -ForegroundColor Yellow
+        Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir
+        Write-Host "[OK] LATEKAJE-Agent dijalankan." -ForegroundColor Green
+    }
 } else {
     Write-Host "[INFO] Task Scheduler akan aktif setelah LATEKAJE-Agent.exe diletakkan di $TargetExe lalu script ini dijalankan ulang." -ForegroundColor Yellow
 }

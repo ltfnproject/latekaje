@@ -10,9 +10,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.0.1</Version>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
+    <FileVersion>1.0.1.0</FileVersion>
     <Company>TJKT SMK Walisongo Pecangaan</Company>
     <Product>LATEKAJE Lab Agent</Product>
     <Description>Aplikasi client Windows 10/11 untuk pencatatan penggunaan PC &amp; Laptop Inventaris TJKT</Description>
