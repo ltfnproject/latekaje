@@ -45,6 +45,35 @@ class DeviceAgentDownloadController extends Controller
         ]);
     }
 
+    public function downloadUpdatePackage(Request $request): Response
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor($request->user()), 403);
+
+        $release = DeviceAgentReleaseService::currentRelease();
+        if ($release === null || ! $release['exists'] || ! is_file($release['path'])) {
+            abort(404, 'Rilis LATEKAJE-Agent.exe belum tersedia di server.');
+        }
+
+        $package = DeviceAgentReleaseService::buildUpdatePackageZip();
+
+        ActivityLogger::log(
+            'device_agent.update_package_downloaded',
+            "Mengunduh Paket Update (.zip) LATEKAJE Lab Agent v{$release['version']}",
+            null,
+            [
+                'version' => $release['version'],
+                'filename' => $package['filename'],
+            ],
+        );
+
+        return response($package['binary'], 200, [
+            'Content-Type' => 'application/zip',
+            'Content-Disposition' => 'attachment; filename="'.$package['filename'].'"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function downloadPackage(Request $request, DeviceClient $deviceClient): Response
     {
         $user = $request->user();

@@ -41,6 +41,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function (): void 
         ->name('files.agent.download');
     Route::get('/files/agent/install-script', [DeviceAgentDownloadController::class, 'downloadInstallScript'])
         ->name('files.agent.install-script');
+    Route::get('/files/agent/update-package', [DeviceAgentDownloadController::class, 'downloadUpdatePackage'])
+        ->name('files.agent.update-package');
     Route::get('/files/agent/package/{deviceClient}', [DeviceAgentDownloadController::class, 'downloadPackage'])
         ->name('files.agent.package');
 

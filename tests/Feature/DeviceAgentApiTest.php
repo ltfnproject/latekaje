@@ -10,9 +10,13 @@ use App\Models\DeviceUsageSession;
 use App\Models\Location;
 use App\Models\Member;
 use App\Models\Setting;
+use App\Models\User;
+use App\Services\DeviceAgentReleaseService;
 use App\Services\DeviceAgentService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -20,6 +24,9 @@ use Tests\TestCase;
 class DeviceAgentApiTest extends TestCase
 {
     use DatabaseTransactions;
+
+    /** @var array<int, string> */
+    private array $createdReleasePaths = [];
 
     protected function setUp(): void
     {
@@ -29,6 +36,12 @@ class DeviceAgentApiTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach ($this->createdReleasePaths as $relPath) {
+            if (Storage::disk('local')->exists($relPath)) {
+                Storage::disk('local')->delete($relPath);
+            }
+        }
+        $this->createdReleasePaths = [];
         Cache::flush();
         parent::tearDown();
     }
@@ -445,5 +458,199 @@ class DeviceAgentApiTest extends TestCase
         $this->withToken($newToken)
             ->getJson('/api/device/bootstrap')
             ->assertOk();
+    }
+
+    public function test_directory_includes_active_managers_without_duplicates_or_sensitive_leaks(): void
+    {
+        $suffix = strtolower(Str::random(6));
+
+        // 1. Member aktif + akun User terhubung (punya username email)
+        $linkedMemberCode = 'NIS'.random_int(100000, 999999);
+        $linkedMember = Member::create([
+            'code' => $linkedMemberCode,
+            'name' => 'Siswa Terhubung '.$suffix,
+            'group' => 'XI TJKT A',
+            'member_type' => Member::TYPE_STUDENT,
+            'birth_date' => '2009-04-21',
+            'aktif' => true,
+        ]);
+        User::create([
+            'name' => $linkedMember->name,
+            'email' => "siswa.{$suffix}@smkw9jepara.sch.id",
+            'code' => $linkedMemberCode,
+            'member_id' => $linkedMember->id,
+            'password' => 'Password123!',
+            'role' => 'users',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        // 2. KKK (admin) non-member dengan code NIP & username email
+        $kkkUser = User::create([
+            'name' => 'Lutfi KKK '.$suffix,
+            'email' => "lutfi.kkk.{$suffix}@smkw9jepara.sch.id",
+            'code' => 'NIP-KKK-'.$suffix,
+            'password' => 'Password123!',
+            'role' => 'admin',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        // 3. Toolman (staff) non-member tanpa code -> fallback prefix email
+        $toolmanUser = User::create([
+            'name' => 'Andi Toolman '.$suffix,
+            'email' => "andi.toolman.{$suffix}@smkw9jepara.sch.id",
+            'code' => null,
+            'password' => 'Password123!',
+            'role' => 'staff',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        // 4. Super Admin aktif
+        $superadminUser = User::create([
+            'name' => 'Root Superadmin '.$suffix,
+            'email' => "root.sa.{$suffix}@smkw9jepara.sch.id",
+            'code' => 'SA-'.$suffix,
+            'password' => 'Password123!',
+            'role' => 'superadmin',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        // 5. Manager nonaktif -> TIDAK boleh muncul
+        User::create([
+            'name' => 'Toolman Nonaktif '.$suffix,
+            'email' => "inactive.staff.{$suffix}@smkw9jepara.sch.id",
+            'code' => 'INACTIVE-'.$suffix,
+            'password' => 'Password123!',
+            'role' => 'staff',
+            'is_active' => false,
+            'must_change_password' => false,
+        ]);
+
+        // 6. Staff yang sudah terhubung ke Member aktif -> TIDAK boleh duplikat
+        $staffMemberCode = 'STF'.random_int(100000, 999999);
+        $staffMember = Member::create([
+            'code' => $staffMemberCode,
+            'name' => 'Guru Toolman '.$suffix,
+            'group' => 'GURU',
+            'member_type' => Member::TYPE_TEACHER,
+            'aktif' => true,
+        ]);
+        User::create([
+            'name' => $staffMember->name,
+            'email' => "gurutoolman.{$suffix}@smkw9jepara.sch.id",
+            'code' => $staffMemberCode,
+            'member_id' => $staffMember->id,
+            'password' => 'Password123!',
+            'role' => 'staff',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        $device = $this->createPairedDevice();
+
+        $resp = $this->withToken($device['token'])
+            ->getJson('/api/device/directory')
+            ->assertOk();
+
+        $raw = (string) $resp->getContent();
+        $this->assertStringNotContainsString('@smkw9jepara.sch.id', $raw);
+        $this->assertStringNotContainsString('birth_date', $raw);
+        $this->assertStringNotContainsString('2009-04-21', $raw);
+
+        $members = collect($resp->json('members'));
+
+        $foundStudent = $members->firstWhere('code', $linkedMemberCode);
+        $this->assertNotNull($foundStudent);
+        $this->assertSame("siswa.{$suffix}", $foundStudent['username'] ?? null);
+
+        $foundKkk = $members->firstWhere('code', $kkkUser->code);
+        $this->assertNotNull($foundKkk);
+        $this->assertSame('KKK TJKT', $foundKkk['group'] ?? null);
+        $this->assertSame("lutfi.kkk.{$suffix}", $foundKkk['username'] ?? null);
+
+        $foundToolman = $members->firstWhere('username', "andi.toolman.{$suffix}");
+        $this->assertNotNull($foundToolman);
+        $this->assertSame("andi.toolman.{$suffix}", $foundToolman['code'] ?? null);
+        $this->assertSame('TOOLMAN', $foundToolman['group'] ?? null);
+
+        $foundSa = $members->firstWhere('code', $superadminUser->code);
+        $this->assertNotNull($foundSa);
+        $this->assertSame('SUPER ADMIN', $foundSa['group'] ?? null);
+        $this->assertSame("root.sa.{$suffix}", $foundSa['username'] ?? null);
+
+        // Nonaktif tidak masuk
+        $this->assertNull($members->firstWhere('code', 'INACTIVE-'.$suffix));
+
+        // Staff yang sudah punya member_id hanya muncul 1 kali
+        $this->assertSame(1, $members->where('code', $staffMemberCode)->count());
+        $this->assertSame("gurutoolman.{$suffix}", $members->firstWhere('code', $staffMemberCode)['username'] ?? null);
+
+        // Perubahan pada user pengelola mengubah directory_version
+        $verBefore = (string) $resp->json('directory_version');
+        $kkkUser->update(['name' => 'Lutfi KKK Updated '.$suffix]);
+        $verAfter = (string) $this->withToken($device['token'])
+            ->getJson('/api/device/directory')
+            ->assertOk()
+            ->json('directory_version');
+        $this->assertNotSame($verBefore, $verAfter);
+    }
+
+    public function test_bootstrap_includes_release_info_and_device_release_download_endpoint_is_authenticated(): void
+    {
+        $device = $this->createPairedDevice();
+
+        // 1. Tanpa token -> 401
+        $this->get('/api/device/release/download')->assertStatus(401);
+
+        // 2. Pastikan state awal tanpa rilis -> bootstrap.release = null & download = 404
+        foreach ([
+            'agent_release_version',
+            'agent_release_filename',
+            'agent_release_sha256',
+            'agent_release_size',
+            'agent_release_changelog',
+            'agent_release_uploaded_at',
+        ] as $key) {
+            Setting::set($key, '');
+        }
+
+        $this->withToken($device['token'])
+            ->getJson('/api/device/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('release', null);
+
+        $this->withToken($device['token'])
+            ->get('/api/device/release/download')
+            ->assertStatus(404);
+
+        // 3. Unggah rilis .exe valid -> bootstrap.release terisi & /api/device/release/download kirim biner + header
+        $version = '1.1.0-api'.random_int(10, 99);
+        $validBinary = "\x4D\x5A\x90\x00API_AUTO_UPDATE_BINARY_CONTENT";
+        $validExe = UploadedFile::fake()->createWithContent('LATEKAJE-Agent.exe', $validBinary);
+        $release = DeviceAgentReleaseService::storeRelease($validExe, $version, 'Auto-update test');
+        $this->createdReleasePaths[] = $release['relative_path'];
+
+        $this->withToken($device['token'])
+            ->getJson('/api/device/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('release.version', $version)
+            ->assertJsonPath('release.sha256', $release['sha256'])
+            ->assertJsonPath('release.size', strlen($validBinary))
+            ->assertJsonPath('release.download_url', url('/api/device/release/download'));
+
+        $dlResp = $this->withToken($device['token'])
+            ->get('/api/device/release/download')
+            ->assertOk()
+            ->assertHeader('X-Release-Version', $version)
+            ->assertHeader('X-Release-Sha256', $release['sha256'])
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $cacheControl = (string) $dlResp->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('no-store', $cacheControl);
+        $this->assertSame($validBinary, $dlResp->streamedContent());
     }
 }

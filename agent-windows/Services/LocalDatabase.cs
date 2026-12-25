@@ -22,6 +22,8 @@ namespace LatekajeAgent.Services
 
         public string DatabasePath { get; }
 
+        public string DataDirectory => Path.GetDirectoryName(DatabasePath) ?? ProgramDataDbDir;
+
         public LocalDatabase()
         {
             if (TryEnsureWritable(ProgramDataDbDir))
@@ -121,6 +123,7 @@ CREATE TABLE IF NOT EXISTS meta (
 
 CREATE TABLE IF NOT EXISTS directory_cache (
     code TEXT PRIMARY KEY,
+    username TEXT,
     name TEXT,
     group_name TEXT,
     member_type TEXT,
@@ -162,7 +165,39 @@ CREATE TABLE IF NOT EXISTS damage_queue (
 );
 ";
                 cmd.ExecuteNonQuery();
+
+                EnsureDirectoryUsernameColumn(conn);
             }
+        }
+
+        private static void EnsureDirectoryUsernameColumn(SqliteConnection conn)
+        {
+            bool hasUsername = false;
+            using (var pragmaCmd = conn.CreateCommand())
+            {
+                pragmaCmd.CommandText = "PRAGMA table_info(directory_cache);";
+                using var reader = pragmaCmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(1) &&
+                        string.Equals(reader.GetString(1), "username", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasUsername = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasUsername)
+            {
+                using var alterCmd = conn.CreateCommand();
+                alterCmd.CommandText = "ALTER TABLE directory_cache ADD COLUMN username TEXT;";
+                alterCmd.ExecuteNonQuery();
+            }
+
+            using var idxCmd = conn.CreateCommand();
+            idxCmd.CommandText = "CREATE INDEX IF NOT EXISTS idx_directory_cache_username ON directory_cache (username);";
+            idxCmd.ExecuteNonQuery();
         }
 
         public string? GetMeta(string key)
@@ -277,15 +312,17 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
                 {
                     insCmd.Transaction = tx;
                     insCmd.CommandText = @"
-INSERT INTO directory_cache (code, name, group_name, member_type, verify_hash)
-VALUES ($code, $name, $group_name, $member_type, $verify_hash)
+INSERT INTO directory_cache (code, username, name, group_name, member_type, verify_hash)
+VALUES ($code, $username, $name, $group_name, $member_type, $verify_hash)
 ON CONFLICT(code) DO UPDATE SET
+    username = excluded.username,
     name = excluded.name,
     group_name = excluded.group_name,
     member_type = excluded.member_type,
     verify_hash = excluded.verify_hash;";
 
                     var pCode = insCmd.Parameters.Add("$code", SqliteType.Text);
+                    var pUsername = insCmd.Parameters.Add("$username", SqliteType.Text);
                     var pName = insCmd.Parameters.Add("$name", SqliteType.Text);
                     var pGroup = insCmd.Parameters.Add("$group_name", SqliteType.Text);
                     var pType = insCmd.Parameters.Add("$member_type", SqliteType.Text);
@@ -298,7 +335,12 @@ ON CONFLICT(code) DO UPDATE SET
                             continue;
                         }
 
+                        string? cleanUsername = string.IsNullOrWhiteSpace(m.Username)
+                            ? null
+                            : m.Username.Trim().ToLowerInvariant();
+
                         pCode.Value = m.Code.Trim();
+                        pUsername.Value = (object?)cleanUsername ?? DBNull.Value;
                         pName.Value = (m.Name ?? string.Empty).Trim();
                         pGroup.Value = (object?)m.GroupName ?? DBNull.Value;
                         pType.Value = (object?)m.MemberType ?? DBNull.Value;
@@ -322,61 +364,46 @@ ON CONFLICT(code) DO UPDATE SET
             }
         }
 
-        public List<DirectoryMember> SearchDirectory(string? keyword, int limit = 60)
+        /// <summary>
+        /// Pencocokan eksak case-insensitive terhadap NIS/NIP (code) atau username email tanpa membocorkan daftar nama lain.
+        /// </summary>
+        public DirectoryMember? FindDirectoryMemberExact(string? identifier)
         {
-            var list = new List<DirectoryMember>();
-            string q = (keyword ?? string.Empty).Trim();
+            string q = (identifier ?? string.Empty).Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(q))
+            {
+                return null;
+            }
 
             lock (_lock)
             {
                 using var conn = OpenConnection();
                 using var cmd = conn.CreateCommand();
-
-                if (string.IsNullOrEmpty(q))
-                {
-                    cmd.CommandText = @"
-SELECT code, name, group_name, member_type, verify_hash
+                cmd.CommandText = @"
+SELECT code, username, name, group_name, member_type, verify_hash
 FROM directory_cache
-ORDER BY name ASC
-LIMIT $limit;";
-                    cmd.Parameters.AddWithValue("$limit", limit);
-                }
-                else
-                {
-                    cmd.CommandText = @"
-SELECT code, name, group_name, member_type, verify_hash
-FROM directory_cache
-WHERE lower(name) LIKE $pattern
-   OR lower(code) LIKE $pattern
-   OR lower(COALESCE(group_name, '')) LIKE $pattern
-ORDER BY
-    CASE WHEN lower(code) = $exact THEN 0
-         WHEN lower(name) LIKE $prefix THEN 1
-         ELSE 2 END,
-    name ASC
-LIMIT $limit;";
-                    string lower = q.ToLowerInvariant();
-                    cmd.Parameters.AddWithValue("$pattern", $"%{lower}%");
-                    cmd.Parameters.AddWithValue("$exact", lower);
-                    cmd.Parameters.AddWithValue("$prefix", $"{lower}%");
-                    cmd.Parameters.AddWithValue("$limit", limit);
-                }
+WHERE lower(code) = $id
+   OR (username IS NOT NULL AND username <> '' AND lower(username) = $id)
+ORDER BY CASE WHEN lower(code) = $id THEN 0 ELSE 1 END
+LIMIT 1;";
+                cmd.Parameters.AddWithValue("$id", q);
 
                 using var reader = cmd.ExecuteReader();
-                while (reader.Read())
+                if (reader.Read())
                 {
-                    list.Add(new DirectoryMember
+                    return new DirectoryMember
                     {
                         Code = reader.GetString(0),
-                        Name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
-                        GroupName = reader.IsDBNull(2) ? null : reader.GetString(2),
-                        MemberType = reader.IsDBNull(3) ? null : reader.GetString(3),
-                        VerifyHash = reader.IsDBNull(4) ? null : reader.GetString(4),
-                    });
+                        Username = reader.IsDBNull(1) ? null : reader.GetString(1),
+                        Name = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                        GroupName = reader.IsDBNull(3) ? null : reader.GetString(3),
+                        MemberType = reader.IsDBNull(4) ? null : reader.GetString(4),
+                        VerifyHash = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    };
                 }
             }
 
-            return list;
+            return null;
         }
 
         public int RecoverUncleanSessions()

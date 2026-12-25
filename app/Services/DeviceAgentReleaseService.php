@@ -281,14 +281,120 @@ class DeviceAgentReleaseService
     }
 
     /**
+     * Hasilkan launcher 1x double-click PASANG-LATEKAJE.bat (CRLF) yang otomatis meminta UAC Administrator.
+     */
+    public static function generateBatchLauncher(): string
+    {
+        return implode("\r\n", [
+            '@echo off',
+            'setlocal',
+            'title Pemasangan LATEKAJE Lab Agent - Inventaris TJKT',
+            'net session >nul 2>&1',
+            'if %errorLevel% neq 0 (',
+            '    echo Meminta izin Administrator... Silakan klik YES pada jendela UAC.',
+            '    set "LK_BAT=%~f0"',
+            '    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:LK_BAT -Verb RunAs"',
+            '    exit /b',
+            ')',
+            'cd /d "%~dp0"',
+            'echo ====================================================================',
+            'echo  Pemasangan / Update LATEKAJE Lab Agent (Inventaris TJKT)',
+            'echo ====================================================================',
+            'echo.',
+            'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-agent.ps1"',
+            'echo.',
+            'echo Tekan tombol apa saja untuk menutup jendela ini...',
+            'pause >nul',
+            '',
+        ]);
+    }
+
+    /**
+     * Hasilkan helper C:\Program Files\LATEKAJE-Agent\apply-update.ps1 untuk auto-update AtStartup (SYSTEM).
+     */
+    public static function generateApplyUpdateScript(): string
+    {
+        return <<<'PS1'
+# ==============================================================================
+# LATEKAJE Lab Agent - Auto-Updater (AtStartup / NT AUTHORITY\SYSTEM)
+# Inventaris TJKT - SMK Walisongo Pecangaan
+# ==============================================================================
+
+$ErrorActionPreference = "Stop"
+
+$InstallDir = "C:\Program Files\LATEKAJE-Agent"
+$DataDir    = "C:\ProgramData\LATEKAJE-Agent\data"
+$TargetExe  = Join-Path $InstallDir "LATEKAJE-Agent.exe"
+$PendingExe = Join-Path $DataDir "pending-update.exe"
+$PendingSha = Join-Path $DataDir "pending-update.sha256"
+$PendingTmp = Join-Path $DataDir "pending-update.tmp"
+
+if (-not (Test-Path $PendingExe) -or -not (Test-Path $PendingSha)) {
+    exit 0
+}
+
+function Remove-StagingFiles {
+    Remove-Item -Path $PendingExe -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $PendingSha -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $PendingTmp -Force -ErrorAction SilentlyContinue
+}
+
+try {
+    $expectedHash = (Get-Content -Path $PendingSha -Raw -ErrorAction Stop).Trim().ToLowerInvariant()
+    if ($expectedHash -notmatch '^[a-f0-9]{64}$') {
+        Remove-StagingFiles
+        exit 0
+    }
+
+    # Validasi header PE Windows: MZ (0x4D 0x5A)
+    $fs = [System.IO.File]::OpenRead($PendingExe)
+    try {
+        if ($fs.Length -lt 2) {
+            $fs.Close()
+            Remove-StagingFiles
+            exit 0
+        }
+        $b0 = $fs.ReadByte()
+        $b1 = $fs.ReadByte()
+    } finally {
+        $fs.Dispose()
+    }
+
+    if ($b0 -ne 0x4D -or $b1 -ne 0x5A) {
+        Remove-StagingFiles
+        exit 0
+    }
+
+    # Validasi hash SHA-256
+    $actualHash = (Get-FileHash -Path $PendingExe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        Remove-StagingFiles
+        exit 0
+    }
+
+    # Hentikan proses lama jika masih berjalan
+    Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+
+    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    Copy-Item -Path $PendingExe -Destination $TargetExe -Force
+
+    Remove-StagingFiles
+} catch {
+    exit 0
+}
+PS1;
+    }
+
+    /**
      * Hasilkan script PowerShell install-agent.ps1 untuk pemasangan cepat di Windows 10/11.
      */
     public static function generateInstallScript(): string
     {
-        return <<<'PS1'
+        $template = <<<'PS1'
 # ==============================================================================
 # LATEKAJE Lab Agent - Installer Windows 10/11 (TJKT SMK Walisongo Pecangaan)
-# Jalankan sebagai Administrator (Klik kanan -> Run with PowerShell / Admin)
+# Jalankan lewat PASANG-LATEKAJE.bat (double-click) atau PowerShell Administrator
 # ==============================================================================
 
 $ErrorActionPreference = "Stop"
@@ -296,19 +402,21 @@ $ErrorActionPreference = "Stop"
 # 1. Pastikan dijalankan sebagai Administrator
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "[ERROR] Jalankan script ini sebagai Administrator!" -ForegroundColor Red
+    Write-Host "[ERROR] Jalankan script ini sebagai Administrator (atau double-click PASANG-LATEKAJE.bat)!" -ForegroundColor Red
     exit 1
 }
 
-$ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
-$InstallDir  = "C:\Program Files\LATEKAJE-Agent"
-$DataDir     = "C:\ProgramData\LATEKAJE-Agent"
-$DbDataDir   = Join-Path $DataDir "data"
-$TargetExe   = Join-Path $InstallDir "LATEKAJE-Agent.exe"
-$TargetCfg   = Join-Path $DataDir "config.json"
-$TaskName    = "LATEKAJE-Lab-Agent"
+$ScriptDir         = Split-Path -Parent $MyInvocation.MyCommand.Path
+$InstallDir        = "C:\Program Files\LATEKAJE-Agent"
+$DataDir           = "C:\ProgramData\LATEKAJE-Agent"
+$DbDataDir         = Join-Path $DataDir "data"
+$TargetExe         = Join-Path $InstallDir "LATEKAJE-Agent.exe"
+$ApplyUpdateScript = Join-Path $InstallDir "apply-update.ps1"
+$TargetCfg         = Join-Path $DataDir "config.json"
+$TaskName          = "LATEKAJE-Lab-Agent"
+$UpdaterTaskName   = "LATEKAJE-Lab-Agent-Updater"
 
-Write-Host "=== Memasang LATEKAJE Lab Agent ===" -ForegroundColor Cyan
+Write-Host "=== Memasang / Memperbarui LATEKAJE Lab Agent ===" -ForegroundColor Cyan
 
 # 2. Hentikan proses lama jika sedang berjalan
 Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -320,15 +428,25 @@ New-Item -ItemType Directory -Path $DbDataDir -Force | Out-Null
 
 # Atur izin NTFS universal (SID *S-1-5-32-545 = BUILTIN\Users)
 # - Root DataDir: hanya baca/eksekusi (RX) agar config.json aman dari edit/hapus siswa
-# - Subfolder data: Modify (M) penuh agar SQLite (agent.db, -wal, -shm) dapat ditulis oleh semua user setelah restart
+# - Subfolder data: Modify (M) penuh agar SQLite (agent.db, -wal, -shm) & staging auto-update dapat ditulis user
 icacls "$DataDir" /grant "*S-1-5-32-545:(RX)" | Out-Null
 icacls "$DbDataDir" /grant "*S-1-5-32-545:(OI)(CI)M" /T | Out-Null
 Get-ChildItem -Path $DataDir -Filter "agent.db*" -File -ErrorAction SilentlyContinue | ForEach-Object {
     icacls "$($_.FullName)" /grant "*S-1-5-32-545:M" | Out-Null
 }
 
-# 4. Salin binary LATEKAJE-Agent.exe bila tersedia di folder paket
+# 4. Auto-deteksi binary LATEKAJE-Agent.exe atau LATEKAJE-Agent-v*.exe di folder paket
 $SourceExe = Join-Path $ScriptDir "LATEKAJE-Agent.exe"
+if (-not (Test-Path $SourceExe)) {
+    $VersionedExe = Get-ChildItem -Path $ScriptDir -Filter "LATEKAJE-Agent-v*.exe" -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if ($VersionedExe) {
+        $SourceExe = $VersionedExe.FullName
+        Write-Host "[INFO] Terdeteksi file rilis: $($VersionedExe.Name)" -ForegroundColor Cyan
+    }
+}
+
 if (Test-Path $SourceExe) {
     Copy-Item -Path $SourceExe -Destination $TargetExe -Force
     Write-Host "[OK] LATEKAJE-Agent.exe terpasang di $TargetExe" -ForegroundColor Green
@@ -336,7 +454,7 @@ if (Test-Path $SourceExe) {
     Write-Host "[INFO] LATEKAJE-Agent.exe tidak ada di folder paket. Unduh terpisah dari Tab Rilis & Pengaturan LATEKAJE lalu taruh di $InstallDir" -ForegroundColor Yellow
 }
 
-# 5. Salin config.json khusus perangkat
+# 5. Salin config.json khusus perangkat (tanpa menimpa config.json lama saat mode Paket Update)
 $SourceCfg = Join-Path $ScriptDir "config.json"
 if (Test-Path $SourceCfg) {
     Copy-Item -Path $SourceCfg -Destination $TargetCfg -Force
@@ -346,9 +464,25 @@ if (Test-Path $SourceCfg) {
     Write-Host "[WARN] config.json tidak ditemukan di folder paket maupun $TargetCfg" -ForegroundColor Yellow
 } else {
     icacls "$TargetCfg" /grant "*S-1-5-32-545:R" | Out-Null
+    Write-Host "[OK] config.json perangkat lama dipertahankan di $TargetCfg" -ForegroundColor Green
 }
 
-# 6. Daftarkan Windows Task Scheduler (At Log On, non-blocking)
+# 6. Pasang helper auto-updater (apply-update.ps1) & Task Scheduler AtStartup (SYSTEM)
+$ApplyUpdateContent = @'
+__APPLY_UPDATE_SCRIPT__
+'@
+[System.IO.File]::WriteAllText($ApplyUpdateScript, $ApplyUpdateContent, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "[OK] Helper auto-update terpasang di $ApplyUpdateScript" -ForegroundColor Green
+
+$UpdaterAction    = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ApplyUpdateScript`"" -WorkingDirectory $InstallDir
+$UpdaterTrigger   = New-ScheduledTaskTrigger -AtStartup
+$UpdaterSettings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+$UpdaterPrincipal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+
+Register-ScheduledTask -TaskName $UpdaterTaskName -Action $UpdaterAction -Trigger $UpdaterTrigger -Settings $UpdaterSettings -Principal $UpdaterPrincipal -Description "LATEKAJE Lab Agent Auto-Updater (AtStartup SYSTEM) - Inventaris TJKT" -Force | Out-Null
+Write-Host "[OK] Windows Task Scheduler '$UpdaterTaskName' terdaftar (AtStartup / SYSTEM)." -ForegroundColor Green
+
+# 7. Daftarkan Windows Task Scheduler utama (At Log On, non-blocking)
 if (Test-Path $TargetExe) {
     $Action    = New-ScheduledTaskAction -Execute $TargetExe -WorkingDirectory $InstallDir
     $Trigger   = New-ScheduledTaskTrigger -AtLogOn
@@ -358,7 +492,7 @@ if (Test-Path $TargetExe) {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Description "LATEKAJE Lab Agent - Inventaris TJKT SMK Walisongo Pecangaan" -Force | Out-Null
     Write-Host "[OK] Windows Task Scheduler '$TaskName' terdaftar (At Log On)." -ForegroundColor Green
 
-    # 7. Jalankan agent sekarang melalui Task Scheduler agar konteks hak akses konsisten
+    # 8. Jalankan agent sekarang melalui Task Scheduler agar konteks hak akses konsisten
     try {
         Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         Write-Host "[OK] LATEKAJE-Agent dijalankan melalui Task Scheduler." -ForegroundColor Green
@@ -373,6 +507,8 @@ if (Test-Path $TargetExe) {
 
 Write-Host "=== Selesai ===" -ForegroundColor Cyan
 PS1;
+
+        return str_replace('__APPLY_UPDATE_SCRIPT__', self::generateApplyUpdateScript(), $template);
     }
 
     /**
@@ -403,7 +539,7 @@ PS1;
 
         $exeNote = $hasExe
             ? "- Paket ini SUDAH menyertakan LATEKAJE-Agent.exe versi {$release['version']}."
-            : "- CATATAN: File LATEKAJE-Agent.exe belum diunggah di server.\r\n  Silakan unduh LATEKAJE-Agent.exe secara terpisah dari menu Monitor PC & Laptop -> Tab 3 (Rilis & Pengaturan),\r\n  lalu letakkan di folder yang sama dengan install-agent.ps1 sebelum menjalankan installer.";
+            : "- CATATAN: File LATEKAJE-Agent.exe belum diunggah di server.\r\n  Silakan unduh LATEKAJE-Agent.exe secara terpisah dari menu Monitor PC & Laptop -> Tab 3 (Rilis & Pengaturan),\r\n  lalu letakkan di folder yang sama dengan PASANG-LATEKAJE.bat sebelum menjalankan installer.";
 
         $readme = implode("\r\n", [
             '====================================================================',
@@ -416,22 +552,21 @@ PS1;
             "Client ID : {$client->client_uid}",
             '',
             'Isi Paket:',
-            '- config.json        : Identitas & token unik perangkat ini (JANGAN dibagikan ke PC lain)',
-            '- install-agent.ps1  : Script pemasangan otomatis ke Program Files & Task Scheduler',
-            '- CARA-PASANG.txt    : Panduan ini',
+            '- PASANG-LATEKAJE.bat : Installer 1x klik ganda (otomatis meminta izin Administrator)',
+            '- config.json         : Identitas & token unik perangkat ini (JANGAN dibagikan ke PC lain)',
+            '- install-agent.ps1   : Script pemasangan otomatis ke Program Files & Task Scheduler',
+            '- CARA-PASANG.txt     : Panduan ini',
             $exeNote,
             '',
-            'Langkah Pemasangan:',
-            '1. Ekstrak seluruh isi file ZIP ini ke folder sementara (misal C:\Temp\LATEKAJE-Agent).',
-            '2. Buka PowerShell sebagai Administrator (Run as Administrator).',
-            '3. Jalankan perintah:',
-            '   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass',
-            '   .\install-agent.ps1',
-            '4. Setelah selesai, hapus folder sementara & file ZIP agar token tidak tertinggal di Desktop/Downloads.',
+            'Langkah Pemasangan (Super Mudah):',
+            '1. Ekstrak seluruh isi file ZIP ini ke folder sementara (misal di Downloads / Desktop).',
+            '2. Double-click file PASANG-LATEKAJE.bat.',
+            '3. Klik YES saat muncul jendela izin Administrator (UAC), tunggu hingga muncul pesan Selesai.',
+            '4. Setelah selesai, hapus folder sementara & file ZIP agar token tidak tertinggal.',
             '',
-            'Tips Update Versi .exe di Masa Depan:',
-            '- Cukup unduh LATEKAJE-Agent.exe terbaru dari Tab 3 (Rilis & Pengaturan) dan timpa file di',
-            '  C:\Program Files\LATEKAJE-Agent\LATEKAJE-Agent.exe tanpa mengubah config.json.',
+            'Auto-Update Otomatis:',
+            '- Mulai v1.1.0, PC akan mengunduh versi terbaru secara otomatis di latar belakang',
+            '  dan memasangnya secara otomatis setiap kali Windows dinyalakan ulang.',
             '',
         ]);
 
@@ -448,6 +583,7 @@ PS1;
             }
 
             $zip->addFromString('config.json', (string) $configPayload);
+            $zip->addFromString('PASANG-LATEKAJE.bat', self::generateBatchLauncher());
             $zip->addFromString('install-agent.ps1', self::generateInstallScript());
             $zip->addFromString('CARA-PASANG.txt', $readme);
 
@@ -472,6 +608,82 @@ PS1;
         return [
             'binary' => $binary,
             'filename' => "LATEKAJE-Agent-{$safeQr}.zip",
+        ];
+    }
+
+    /**
+     * Bangun arsip ZIP Paket Update untuk PC yang sudah terpasang sebelumnya (TANPA config.json).
+     *
+     * @return array{binary: string, filename: string}
+     */
+    public static function buildUpdatePackageZip(): array
+    {
+        if (! class_exists(ZipArchive::class)) {
+            throw new RuntimeException('Ekstensi PHP ZipArchive tidak tersedia di server.');
+        }
+
+        $release = self::currentRelease();
+        if ($release === null || ! $release['exists'] || ! is_file($release['path'])) {
+            throw new RuntimeException('Rilis LATEKAJE-Agent.exe belum tersedia di server.');
+        }
+
+        $readme = implode("\r\n", [
+            '====================================================================',
+            'LATEKAJE Lab Agent - Panduan Update Cepat (Tanpa Ubah Token)',
+            'Inventaris TJKT - SMK Walisongo Pecangaan',
+            '====================================================================',
+            '',
+            "Versi Rilis : v{$release['version']}",
+            "SHA-256     : {$release['sha256']}",
+            '',
+            'Isi Paket Update (TANPA config.json — token PC lama aman tidak tertimpa):',
+            '- LATEKAJE-Agent.exe  : Aplikasi agent versi terbaru',
+            '- PASANG-LATEKAJE.bat : Installer/updater 1x double-click (otomatis UAC)',
+            '- install-agent.ps1   : Script update & pendaftaran task Auto-Updater',
+            '- CARA-UPDATE.txt     : Panduan ini',
+            '',
+            'Langkah Update:',
+            '1. Ekstrak seluruh isi file ZIP ini ke folder sementara.',
+            '2. Double-click file PASANG-LATEKAJE.bat.',
+            '3. Klik YES pada jendela UAC dan tunggu hingga muncul pesan Selesai.',
+            '4. Setelah terpasang v1.1.0+, update berikutnya akan berjalan otomatis saat PC restart.',
+            '',
+        ]);
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'lk_agent_upd_');
+        if ($tmpFile === false) {
+            throw new RuntimeException('Gagal membuat berkas sementara untuk paket update ZIP.');
+        }
+
+        try {
+            $zip = new ZipArchive;
+            $opened = $zip->open($tmpFile, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+            if ($opened !== true) {
+                throw new RuntimeException('Gagal membuka ZipArchive untuk membuat paket update.');
+            }
+
+            $zip->addFile($release['path'], 'LATEKAJE-Agent.exe');
+            $zip->addFromString('PASANG-LATEKAJE.bat', self::generateBatchLauncher());
+            $zip->addFromString('install-agent.ps1', self::generateInstallScript());
+            $zip->addFromString('CARA-UPDATE.txt', $readme);
+
+            $zip->close();
+
+            $binary = file_get_contents($tmpFile);
+            if ($binary === false) {
+                throw new RuntimeException('Gagal membaca arsip ZIP paket update.');
+            }
+        } finally {
+            if (is_file($tmpFile)) {
+                @unlink($tmpFile);
+            }
+        }
+
+        $safeVer = preg_replace('/[^0-9A-Za-z.\-_]/', '-', $release['version']) ?: 'latest';
+
+        return [
+            'binary' => $binary,
+            'filename' => "LATEKAJE-Agent-Update-v{$safeVer}.zip",
         ];
     }
 

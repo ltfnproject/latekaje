@@ -61,6 +61,21 @@ namespace LatekajeAgent.Models
         public string? DeviceSalt { get; set; }
     }
 
+    public sealed class ReleaseInfo
+    {
+        [JsonPropertyName("version")]
+        public string Version { get; set; } = string.Empty;
+
+        [JsonPropertyName("sha256")]
+        public string Sha256 { get; set; } = string.Empty;
+
+        [JsonPropertyName("size")]
+        public long Size { get; set; }
+
+        [JsonPropertyName("download_url")]
+        public string DownloadUrl { get; set; } = string.Empty;
+    }
+
     public sealed class BootstrapResponse
     {
         [JsonPropertyName("device")]
@@ -68,6 +83,9 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("policy")]
         public AgentPolicy? Policy { get; set; }
+
+        [JsonPropertyName("release")]
+        public ReleaseInfo? Release { get; set; }
 
         [JsonPropertyName("directory_version")]
         public string? DirectoryVersion { get; set; }
@@ -80,6 +98,9 @@ namespace LatekajeAgent.Models
     {
         [JsonPropertyName("code")]
         public string Code { get; set; } = string.Empty;
+
+        [JsonPropertyName("username")]
+        public string? Username { get; set; }
 
         [JsonPropertyName("name")]
         public string Name { get; set; } = string.Empty;
@@ -96,7 +117,7 @@ namespace LatekajeAgent.Models
         public override string ToString()
         {
             string grp = string.IsNullOrWhiteSpace(GroupName) ? (MemberType ?? "-") : GroupName;
-            return $"{Name} — {grp} ({Code})";
+            return $"{Name} · {grp}";
         }
     }
 

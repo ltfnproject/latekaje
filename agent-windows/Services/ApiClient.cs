@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -12,7 +13,7 @@ namespace LatekajeAgent.Services
 {
     public sealed class ApiClient : IDisposable
     {
-        public const string AgentVersion = "1.0.1";
+        public const string AgentVersion = "1.1.0";
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -21,11 +22,15 @@ namespace LatekajeAgent.Services
         };
 
         private readonly HttpClient _http;
+        private readonly HttpClient _downloadHttp;
         private readonly string _baseUrl;
+        private readonly Uri _baseUri;
 
         public ApiClient(AgentConfig config)
         {
             _baseUrl = config.ServerUrl.TrimEnd('/');
+            _baseUri = new Uri(_baseUrl);
+
             _http = new HttpClient
             {
                 Timeout = TimeSpan.FromSeconds(15),
@@ -33,6 +38,13 @@ namespace LatekajeAgent.Services
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.DeviceToken);
             _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             _http.DefaultRequestHeaders.UserAgent.ParseAdd($"LATEKAJE-Agent/{AgentVersion}");
+
+            _downloadHttp = new HttpClient
+            {
+                Timeout = TimeSpan.FromMinutes(5),
+            };
+            _downloadHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.DeviceToken);
+            _downloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"LATEKAJE-Agent/{AgentVersion}");
         }
 
         public async Task<BootstrapResponse> GetBootstrapAsync(CancellationToken ct = default)
@@ -97,9 +109,41 @@ namespace LatekajeAgent.Services
                 ?? new DamageReportResponse();
         }
 
+        public async Task DownloadReleaseToFileAsync(
+            string? downloadUrl,
+            string destinationPath,
+            CancellationToken ct = default)
+        {
+            string targetUrl = $"{_baseUrl}/api/device/release/download";
+            if (!string.IsNullOrWhiteSpace(downloadUrl) &&
+                Uri.TryCreate(downloadUrl.Trim(), UriKind.Absolute, out Uri? candidate) &&
+                string.Equals(candidate.Host, _baseUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                (candidate.Scheme == Uri.UriSchemeHttp || candidate.Scheme == Uri.UriSchemeHttps))
+            {
+                targetUrl = candidate.ToString();
+            }
+
+            using var resp = await _downloadHttp
+                .GetAsync(targetUrl, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+
+            await using Stream sourceStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var fileStream = new FileStream(
+                destinationPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 81920,
+                useAsync: true);
+            await sourceStream.CopyToAsync(fileStream, ct).ConfigureAwait(false);
+            await fileStream.FlushAsync(ct).ConfigureAwait(false);
+        }
+
         public void Dispose()
         {
             _http.Dispose();
+            _downloadHttp.Dispose();
         }
     }
 }

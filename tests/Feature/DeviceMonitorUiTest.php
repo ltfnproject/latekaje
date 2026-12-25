@@ -135,6 +135,10 @@ class DeviceMonitorUiTest extends TestCase
                 ->assertForbidden();
 
             $this->actingAs($user)
+                ->get(route('files.agent.update-package'))
+                ->assertForbidden();
+
+            $this->actingAs($user)
                 ->get(route('files.agent.package', ['deviceClient' => $client->id, 'key' => str_repeat('a', 48)]))
                 ->assertForbidden();
         }
@@ -303,6 +307,7 @@ class DeviceMonitorUiTest extends TestCase
             $this->assertTrue($zip->open($tmpZip) === true);
 
             $configRaw = $zip->getFromName('config.json');
+            $batRaw = $zip->getFromName('PASANG-LATEKAJE.bat');
             $scriptRaw = $zip->getFromName('install-agent.ps1');
             $readmeRaw = $zip->getFromName('CARA-PASANG.txt');
             $exeRaw = $zip->getFromName('LATEKAJE-Agent.exe');
@@ -315,11 +320,21 @@ class DeviceMonitorUiTest extends TestCase
             $this->assertSame($readyPackage['plain_token'], $config['device_token'] ?? null);
             $this->assertStringStartsWith('lkdev_', (string) ($config['device_token'] ?? ''));
 
+            $this->assertIsString($batRaw);
+            $this->assertStringContainsString("\r\n", $batRaw);
+            $this->assertStringContainsString('net session', $batRaw);
+            $this->assertStringContainsString('-Verb RunAs', $batRaw);
+            $this->assertStringContainsString('install-agent.ps1', $batRaw);
+
             $this->assertIsString($scriptRaw);
             $this->assertStringContainsString('LATEKAJE-Lab-Agent', $scriptRaw);
+            $this->assertStringContainsString('LATEKAJE-Lab-Agent-Updater', $scriptRaw);
+            $this->assertStringContainsString('apply-update.ps1', $scriptRaw);
+            $this->assertStringContainsString('LATEKAJE-Agent-v*.exe', $scriptRaw);
 
             $this->assertIsString($readmeRaw);
             $this->assertStringContainsString($unit['item']->nomor_seri_atau_qr, $readmeRaw);
+            $this->assertStringContainsString('PASANG-LATEKAJE.bat', $readmeRaw);
 
             $this->assertSame($validBinary, $exeRaw);
         } finally {
@@ -332,6 +347,61 @@ class DeviceMonitorUiTest extends TestCase
         $this->actingAs($admin)
             ->get($readyPackage['download_url'])
             ->assertStatus(410);
+    }
+
+    public function test_update_package_zip_contains_bat_and_ps1_without_config_json(): void
+    {
+        $admin = $this->makeUser('admin');
+        $staff = $this->makeUser('staff');
+
+        $version = '1.1.0-upd'.random_int(10, 99);
+        $validBinary = "\x4D\x5A\x90\x00UPDATE_PACKAGE_BINARY";
+        $validExe = UploadedFile::fake()->createWithContent('LATEKAJE-Agent.exe', $validBinary);
+        $release = DeviceAgentReleaseService::storeRelease($validExe, $version, 'Paket update test', $admin);
+        $this->createdReleasePaths[] = $release['relative_path'];
+
+        // Tab 3 menampilkan tombol Download Paket Update (.zip)
+        $this->actingAs($staff)
+            ->get('/admin/device-monitor?tab=settings')
+            ->assertOk()
+            ->assertSee('Download Paket Update (.zip)');
+
+        $resp = $this->actingAs($staff)->get(route('files.agent.update-package'));
+        $resp->assertOk();
+        $resp->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('application/zip', (string) $resp->headers->get('Content-Type'));
+        $cacheControl = (string) $resp->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('no-store', $cacheControl);
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'lk_test_upd_');
+        $this->assertNotFalse($tmpZip);
+        file_put_contents($tmpZip, (string) $resp->getContent());
+
+        try {
+            $zip = new ZipArchive;
+            $this->assertTrue($zip->open($tmpZip) === true);
+
+            $this->assertFalse($zip->getFromName('config.json'));
+            $this->assertSame($validBinary, $zip->getFromName('LATEKAJE-Agent.exe'));
+
+            $batRaw = $zip->getFromName('PASANG-LATEKAJE.bat');
+            $ps1Raw = $zip->getFromName('install-agent.ps1');
+            $readmeRaw = $zip->getFromName('CARA-UPDATE.txt');
+
+            $zip->close();
+
+            $this->assertIsString($batRaw);
+            $this->assertStringContainsString('install-agent.ps1', $batRaw);
+            $this->assertIsString($ps1Raw);
+            $this->assertStringContainsString('LATEKAJE-Lab-Agent-Updater', $ps1Raw);
+            $this->assertIsString($readmeRaw);
+            $this->assertStringContainsString('PASANG-LATEKAJE.bat', $readmeRaw);
+        } finally {
+            if (is_file($tmpZip)) {
+                @unlink($tmpZip);
+            }
+        }
     }
 
     public function test_scan_lookup_shows_device_monitor_block_only_for_admin_and_staff(): void

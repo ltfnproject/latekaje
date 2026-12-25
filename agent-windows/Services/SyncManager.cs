@@ -22,6 +22,7 @@ namespace LatekajeAgent.Services
         private readonly LocalDatabase _db;
         private readonly ApiClient _api;
         private readonly TelemetryCollector _telemetry;
+        private readonly AutoUpdateService _autoUpdater;
         private readonly SemaphoreSlim _syncLock = new SemaphoreSlim(1, 1);
 
         public bool IsOnline { get; private set; }
@@ -32,11 +33,12 @@ namespace LatekajeAgent.Services
         public event Action? DirectoryUpdated;
         public event Action<bool, string?>? StatusChanged;
 
-        public SyncManager(LocalDatabase db, ApiClient api, TelemetryCollector telemetry)
+        public SyncManager(LocalDatabase db, ApiClient api, TelemetryCollector telemetry, AutoUpdateService autoUpdater)
         {
             _db = db;
             _api = api;
             _telemetry = telemetry;
+            _autoUpdater = autoUpdater;
         }
 
         public async Task<SyncResult> SyncNowAsync(CancellationToken ct = default)
@@ -66,6 +68,23 @@ namespace LatekajeAgent.Services
                 if (bootstrap.Device != null)
                 {
                     PolicyAndDeviceUpdated?.Invoke(bootstrap.Device, policy);
+                }
+
+                // Trigger auto-update check di background (tidak menghambat sync sesi)
+                if (bootstrap.Release != null)
+                {
+                    ReleaseInfo releaseInfo = bootstrap.Release;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await _autoUpdater.CheckAndStageUpdateAsync(releaseInfo).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            // Auto-update gagal tidak boleh mengganggu operasional agent
+                        }
+                    });
                 }
 
                 // 2. Directory cache (ETag 304 aware)
@@ -156,6 +175,26 @@ namespace LatekajeAgent.Services
             }
 
             return result;
+        }
+
+        public async Task<AutoUpdateCheckResult> CheckForUpdatesNowAsync(CancellationToken ct = default)
+        {
+            try
+            {
+                BootstrapResponse bootstrap = await _api.GetBootstrapAsync(ct).ConfigureAwait(false);
+                IsOnline = true;
+                StatusChanged?.Invoke(true, null);
+
+                return await _autoUpdater.CheckAndStageUpdateAsync(bootstrap.Release, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return new AutoUpdateCheckResult
+                {
+                    Status = AutoUpdateStatus.Failed,
+                    ErrorMessage = ex.Message,
+                };
+            }
         }
 
         public async Task<(bool SentImmediately, string? TicketCode, string? ErrorMessage)> SubmitDamageReportAsync(

@@ -8,13 +8,17 @@ use App\Models\DeviceClient;
 use App\Models\DeviceUsageSession;
 use App\Models\Member;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\DamageTicketService;
+use App\Services\DeviceAgentReleaseService;
 use App\Services\DeviceAgentService;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class DeviceAgentController extends Controller
 {
@@ -24,8 +28,18 @@ class DeviceAgentController extends Controller
         $client->loadMissing(['assetItem.asset', 'assetItem.location']);
 
         $requireDdmm = $client->effectiveRequireDdmm();
-        $members = $this->activeMembers();
-        $directoryVersion = $this->computeDirectoryVersion($client, $requireDdmm, $members);
+        $entries = $this->activeDirectoryEntries();
+        $directoryVersion = $this->computeDirectoryVersion($client, $requireDdmm, $entries);
+
+        $release = DeviceAgentReleaseService::currentRelease();
+        $releasePayload = ($release !== null && $release['exists'] && is_file($release['path']))
+            ? [
+                'version' => $release['version'],
+                'sha256' => $release['sha256'],
+                'size' => $release['size'],
+                'download_url' => url('/api/device/release/download'),
+            ]
+            : null;
 
         return response()->json([
             'device' => [
@@ -43,6 +57,7 @@ class DeviceAgentController extends Controller
                 'technician_pin_hash' => Setting::get('agent_technician_pin_hash'),
                 'device_salt' => $client->device_salt,
             ],
+            'release' => $releasePayload,
             'directory_version' => $directoryVersion,
             'server_time' => now()->toIso8601String(),
         ]);
@@ -52,8 +67,8 @@ class DeviceAgentController extends Controller
     {
         $client = $this->deviceClient($request);
         $requireDdmm = $client->effectiveRequireDdmm();
-        $members = $this->activeMembers();
-        $version = $this->computeDirectoryVersion($client, $requireDdmm, $members);
+        $entries = $this->activeDirectoryEntries();
+        $version = $this->computeDirectoryVersion($client, $requireDdmm, $entries);
         $etag = '"'.$version.'"';
 
         $ifNoneMatch = trim((string) $request->header('If-None-Match', ''));
@@ -64,20 +79,24 @@ class DeviceAgentController extends Controller
             }
         }
 
-        $items = $members->map(function (Member $member) use ($client, $requireDdmm): array {
+        $items = $entries->map(function (array $entry) use ($client, $requireDdmm): array {
             $row = [
-                'code' => $member->code,
-                'name' => $member->name,
-                'group' => $member->group,
-                'member_type' => $member->member_type,
+                'code' => $entry['code'],
+                'username' => $entry['username'],
+                'name' => $entry['name'],
+                'group' => $entry['group'],
+                'member_type' => $entry['member_type'],
             ];
 
-            if ($requireDdmm) {
-                $row['verify_hash'] = DeviceAgentService::buildVerifyHash(
-                    (string) $member->code,
-                    $member->birth_date,
+            if ($requireDdmm && $entry['birth_date'] !== null) {
+                $verifyHash = DeviceAgentService::buildVerifyHash(
+                    (string) $entry['code'],
+                    $entry['birth_date'],
                     (string) $client->device_salt,
                 );
+                if ($verifyHash !== null) {
+                    $row['verify_hash'] = $verifyHash;
+                }
             }
 
             return $row;
@@ -90,6 +109,28 @@ class DeviceAgentController extends Controller
                 'members' => $items,
             ])
             ->header('ETag', $etag);
+    }
+
+    public function downloadRelease(Request $request): BinaryFileResponse
+    {
+        $this->deviceClient($request);
+
+        $release = DeviceAgentReleaseService::currentRelease();
+        if ($release === null || ! $release['exists'] || ! is_file($release['path'])) {
+            abort(404, 'Rilis LATEKAJE-Agent.exe belum tersedia di server.');
+        }
+
+        $response = response()->download($release['path'], $release['filename'], [
+            'Content-Type' => 'application/octet-stream',
+            'X-Release-Version' => $release['version'],
+            'X-Release-Sha256' => $release['sha256'],
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+
+        $response->setPrivate();
+        $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
+
+        return $response;
     }
 
     public function syncSessions(Request $request): JsonResponse
@@ -214,29 +255,144 @@ class DeviceAgentController extends Controller
     }
 
     /**
-     * @return Collection<int, Member>
+     * Kumpulkan seluruh Member aktif + User pengelola aktif (superadmin/admin/staff) tanpa duplikasi.
+     *
+     * @return Collection<int, array{source: string, id: int, code: string, username: ?string, name: string, group: ?string, member_type: ?string, birth_date: mixed, updated_at: string}>
      */
-    private function activeMembers(): Collection
+    private function activeDirectoryEntries(): Collection
     {
-        return Member::query()
+        $members = Member::query()
+            ->with('user:id,member_id,email,is_active,updated_at')
             ->where('aktif', true)
             ->orderBy('name')
             ->get(['id', 'code', 'name', 'group', 'member_type', 'birth_date', 'updated_at']);
+
+        $staffUsers = User::query()
+            ->where('is_active', true)
+            ->whereIn('role', ['superadmin', 'admin', 'staff'])
+            ->orderBy('name')
+            ->get(['id', 'member_id', 'code', 'name', 'email', 'role', 'updated_at']);
+
+        $staffByCode = [];
+        foreach ($staffUsers as $su) {
+            if (filled($su->code)) {
+                $staffByCode[strtolower(trim((string) $su->code))] = $su;
+            }
+        }
+
+        $coveredMemberIds = [];
+        $coveredCodes = [];
+        $entries = [];
+
+        foreach ($members as $member) {
+            $code = trim((string) $member->code);
+            if ($code === '') {
+                continue;
+            }
+
+            $codeLower = strtolower($code);
+            $linkedUser = $member->user;
+            if ($linkedUser === null && isset($staffByCode[$codeLower])) {
+                $linkedUser = $staffByCode[$codeLower];
+            }
+
+            $username = $this->extractUsername($linkedUser?->email);
+            $updatedAt = $member->updated_at?->toIso8601String() ?? '';
+            if ($linkedUser?->updated_at) {
+                $updatedAt .= '|'.$linkedUser->updated_at->toIso8601String();
+            }
+
+            $entries[] = [
+                'source' => 'member',
+                'id' => (int) $member->id,
+                'code' => $code,
+                'username' => $username,
+                'name' => (string) $member->name,
+                'group' => $member->group,
+                'member_type' => $member->member_type,
+                'birth_date' => $member->birth_date,
+                'updated_at' => $updatedAt,
+            ];
+
+            $coveredMemberIds[(int) $member->id] = true;
+            $coveredCodes[$codeLower] = true;
+        }
+
+        foreach ($staffUsers as $user) {
+            if ($user->member_id !== null && isset($coveredMemberIds[(int) $user->member_id])) {
+                continue;
+            }
+
+            $username = $this->extractUsername($user->email);
+            $code = filled($user->code)
+                ? trim((string) $user->code)
+                : (string) ($username ?? '');
+
+            if ($code === '') {
+                continue;
+            }
+
+            $codeLower = strtolower($code);
+            if (isset($coveredCodes[$codeLower])) {
+                continue;
+            }
+
+            $groupLabel = match ($user->role) {
+                'superadmin' => 'SUPER ADMIN',
+                'admin' => 'KKK TJKT',
+                'staff' => 'TOOLMAN',
+                default => strtoupper((string) $user->role),
+            };
+
+            $entries[] = [
+                'source' => 'user',
+                'id' => (int) $user->id,
+                'code' => $code,
+                'username' => $username,
+                'name' => (string) $user->name,
+                'group' => $groupLabel,
+                'member_type' => (string) $user->role,
+                'birth_date' => null,
+                'updated_at' => $user->updated_at?->toIso8601String() ?? '',
+            ];
+
+            $coveredCodes[$codeLower] = true;
+        }
+
+        return collect($entries)->sortBy([
+            fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']),
+            fn (array $a, array $b): int => strcasecmp($a['code'], $b['code']),
+        ])->values();
+    }
+
+    private function extractUsername(?string $email): ?string
+    {
+        if (! filled($email)) {
+            return null;
+        }
+
+        $prefix = trim((string) Str::before(trim((string) $email), '@'));
+
+        return $prefix !== '' ? Str::lower($prefix) : null;
     }
 
     /**
-     * @param  Collection<int, Member>  $members
+     * @param  Collection<int, array<string, mixed>>  $entries
      */
-    private function computeDirectoryVersion(DeviceClient $client, bool $requireDdmm, Collection $members): string
+    private function computeDirectoryVersion(DeviceClient $client, bool $requireDdmm, Collection $entries): string
     {
-        $fingerprint = $members->map(fn (Member $m): string => implode('|', [
-            (string) $m->id,
-            (string) $m->code,
-            (string) $m->name,
-            (string) $m->group,
-            (string) $m->member_type,
-            $requireDdmm ? ($m->birth_date?->format('dm') ?? '') : '',
-            $m->updated_at?->toIso8601String() ?? '',
+        $fingerprint = $entries->map(fn (array $entry): string => implode('|', [
+            (string) $entry['source'],
+            (string) $entry['id'],
+            (string) $entry['code'],
+            (string) ($entry['username'] ?? ''),
+            (string) $entry['name'],
+            (string) ($entry['group'] ?? ''),
+            (string) ($entry['member_type'] ?? ''),
+            $requireDdmm && $entry['birth_date'] instanceof \DateTimeInterface
+                ? $entry['birth_date']->format('dm')
+                : '',
+            (string) $entry['updated_at'],
         ]))->implode(';');
 
         $payload = ($requireDdmm ? '1' : '0').'|'.($client->device_salt ?? '').'|'.$fingerprint;

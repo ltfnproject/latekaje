@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using LatekajeAgent.Models;
@@ -18,19 +17,22 @@ namespace LatekajeAgent.Forms
 
     public sealed class CheckInForm : Form
     {
+        private const int CardWidth = 500;
+
         private readonly LocalDatabase _db;
         private DeviceInfo _device;
         private AgentPolicy _policy;
         private bool _isOnline;
         private bool _allowClose;
 
+        private readonly Panel _cardPanel;
         private readonly Label _lblUnitTitle;
         private readonly Label _lblUnitSub;
-        private readonly Label _lblTrackingBadge;
+        private readonly Label _lblInstruction;
         private readonly Label _lblConnStatus;
-        private readonly TextBox _txtSearch;
-        private readonly ListBox _lstMembers;
-        private readonly Label _lblSelectedInfo;
+        private readonly TextBox _txtIdentifier;
+        private readonly Panel _pnlMatchCard;
+        private readonly Label _lblMatchStatus;
         private readonly TextBox _txtPurpose;
         private readonly Panel _pnlDdmm;
         private readonly TextBox _txtDdmm;
@@ -39,8 +41,7 @@ namespace LatekajeAgent.Forms
         private readonly Button _btnTechMode;
         private readonly Button _btnDefer;
 
-        private DirectoryMember? _selectedMember;
-        private List<DirectoryMember> _currentMatches = new List<DirectoryMember>();
+        private DirectoryMember? _matchedMember;
 
         public CheckInSelection? Selection { get; private set; }
         public bool DeferredByUser { get; private set; }
@@ -53,24 +54,28 @@ namespace LatekajeAgent.Forms
             _isOnline = isOnline;
 
             Text = "LATEKAJE Lab Agent — Check-in Pengguna";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
-            MaximizeBox = false;
-            MinimizeBox = true;
-            TopMost = true;
             ShowInTaskbar = true;
-            BackColor = Color.FromArgb(248, 250, 252);
+            TopMost = true;
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-            ClientSize = new Size(490, 560);
             Icon = IconHelper.CreateStatusIcon(isOnline, false);
+            DoubleBuffered = true;
 
-            // Header panel
+            _cardPanel = new Panel
+            {
+                Width = CardWidth,
+                Height = 450,
+                BackColor = Color.FromArgb(248, 250, 252),
+                BorderStyle = BorderStyle.FixedSingle,
+            };
+
+            // Header panel di dalam kartu
             var headerPanel = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 112,
+                Height = 128,
                 BackColor = Color.FromArgb(15, 118, 110),
-                Padding = new Padding(20, 14, 20, 12),
+                Padding = new Padding(22, 14, 22, 12),
             };
 
             var lblBrand = new Label
@@ -79,7 +84,7 @@ namespace LatekajeAgent.Forms
                 ForeColor = Color.FromArgb(204, 251, 241),
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(20, 12),
+                Location = new Point(22, 12),
             };
 
             _lblUnitTitle = new Label
@@ -87,8 +92,8 @@ namespace LatekajeAgent.Forms
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
                 AutoSize = false,
-                Size = new Size(450, 28),
-                Location = new Point(20, 30),
+                Size = new Size(CardWidth - 44, 28),
+                Location = new Point(22, 30),
                 AutoEllipsis = true,
             };
 
@@ -98,7 +103,7 @@ namespace LatekajeAgent.Forms
                 Font = new Font("Segoe UI", 9f, FontStyle.Regular),
                 AutoSize = false,
                 Size = new Size(340, 20),
-                Location = new Point(20, 60),
+                Location = new Point(22, 60),
                 AutoEllipsis = true,
             };
 
@@ -107,72 +112,71 @@ namespace LatekajeAgent.Forms
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 AutoSize = false,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Size = new Size(92, 22),
-                Location = new Point(378, 58),
+                Size = new Size(94, 22),
+                Location = new Point(CardWidth - 116, 58),
             };
 
-            _lblTrackingBadge = new Label
+            _lblInstruction = new Label
             {
                 BackColor = Color.FromArgb(17, 94, 89),
                 ForeColor = Color.FromArgb(204, 251, 241),
-                Font = new Font("Segoe UI", 8f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Regular),
                 AutoSize = false,
-                Size = new Size(450, 22),
-                Location = new Point(20, 84),
+                Size = new Size(CardWidth - 44, 34),
+                Location = new Point(22, 86),
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(6, 0, 6, 0),
-                AutoEllipsis = true,
+                Padding = new Padding(8, 2, 8, 2),
+                Text = "Inventaris TJKT — Silakan masukkan NIS / NIP / Username Anda sebelum menggunakan perangkat ini.",
             };
 
             headerPanel.Controls.Add(lblBrand);
             headerPanel.Controls.Add(_lblUnitTitle);
             headerPanel.Controls.Add(_lblUnitSub);
             headerPanel.Controls.Add(_lblConnStatus);
-            headerPanel.Controls.Add(_lblTrackingBadge);
+            headerPanel.Controls.Add(_lblInstruction);
 
-            // Body container
-            int x = 22;
-            int w = 446;
+            int x = 24;
+            int w = CardWidth - 48;
 
-            var lblSearch = new Label
+            var lblIdentifier = new Label
             {
-                Text = "Nama atau NIS / NIP Pengguna *",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Text = "NIS / NIP / Username *",
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(30, 41, 59),
                 AutoSize = true,
-                Location = new Point(x, 126),
+                Location = new Point(x, 144),
             };
 
-            _txtSearch = new TextBox
+            _txtIdentifier = new TextBox
             {
-                Location = new Point(x, 148),
-                Size = new Size(w, 27),
-                Font = new Font("Segoe UI", 10f),
-                PlaceholderText = "Ketik nama siswa/guru atau NIS/NIP...",
+                Location = new Point(x, 168),
+                Size = new Size(w, 30),
+                Font = new Font("Segoe UI", 10.5f),
+                MaxLength = 80,
+                PlaceholderText = "Masukkan NIS, NIP, atau Username lengkap...",
             };
-            _txtSearch.TextChanged += (_, _) => PopulateDirectoryList(_txtSearch.Text);
-            _txtSearch.KeyDown += TxtSearch_KeyDown;
+            _txtIdentifier.TextChanged += (_, _) => LookupExactIdentifier(_txtIdentifier.Text);
+            _txtIdentifier.KeyDown += TxtIdentifier_KeyDown;
 
-            _lstMembers = new ListBox
+            _pnlMatchCard = new Panel
             {
-                Location = new Point(x, 180),
-                Size = new Size(w, 120),
-                Font = new Font("Segoe UI", 9.5f),
+                Location = new Point(x, 204),
+                Size = new Size(w, 38),
+                BackColor = Color.FromArgb(241, 245, 249),
                 BorderStyle = BorderStyle.FixedSingle,
-                IntegralHeight = false,
             };
-            _lstMembers.SelectedIndexChanged += LstMembers_SelectedIndexChanged;
-            _lstMembers.DoubleClick += (_, _) => TrySubmit();
 
-            _lblSelectedInfo = new Label
+            _lblMatchStatus = new Label
             {
-                Location = new Point(x, 305),
-                Size = new Size(w, 22),
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(15, 118, 110),
-                Text = "Pilih nama Anda dari daftar di atas.",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(10, 0, 10, 0),
+                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+                ForeColor = Color.FromArgb(100, 116, 139),
+                Text = "Ketik NIS / NIP / Username lengkap Anda",
                 AutoEllipsis = true,
             };
+            _pnlMatchCard.Controls.Add(_lblMatchStatus);
 
             var lblPurpose = new Label
             {
@@ -180,31 +184,24 @@ namespace LatekajeAgent.Forms
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(30, 41, 59),
                 AutoSize = true,
-                Location = new Point(x, 332),
+                Location = new Point(x, 254),
             };
 
             _txtPurpose = new TextBox
             {
-                Location = new Point(x, 354),
-                Size = new Size(w, 27),
+                Location = new Point(x, 276),
+                Size = new Size(w, 28),
                 Font = new Font("Segoe UI", 9.5f),
                 MaxLength = 255,
                 PlaceholderText = "cth: Praktik Konfigurasi MikroTik",
             };
-            _txtPurpose.KeyDown += (_, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    TrySubmit();
-                }
-            };
+            _txtPurpose.KeyDown += TxtPurpose_KeyDown;
 
-            // Conditional DDMM panel
+            // Panel DDMM kondisional (hanya muncul bila policy.require_ddmm == true)
             _pnlDdmm = new Panel
             {
-                Location = new Point(x, 388),
-                Size = new Size(w, 56),
+                Location = new Point(x, 314),
+                Size = new Size(w, 58),
                 Visible = false,
             };
 
@@ -220,7 +217,7 @@ namespace LatekajeAgent.Forms
             _txtDdmm = new TextBox
             {
                 Location = new Point(0, 22),
-                Size = new Size(170, 27),
+                Size = new Size(165, 28),
                 Font = new Font("Segoe UI", 10f),
                 MaxLength = 4,
                 UseSystemPasswordChar = true,
@@ -244,11 +241,11 @@ namespace LatekajeAgent.Forms
 
             var lblDdmmHint = new Label
             {
-                Text = "Format 2 digit tanggal + 2 digit bulan (mis. 17 Ags = 1708)",
+                Text = "2 digit tanggal + 2 digit bulan (mis. 17 Ags = 1708)",
                 Font = new Font("Segoe UI", 8f),
                 ForeColor = Color.FromArgb(100, 116, 139),
                 AutoSize = true,
-                Location = new Point(178, 27),
+                Location = new Point(174, 27),
             };
 
             _pnlDdmm.Controls.Add(lblDdmm);
@@ -257,7 +254,7 @@ namespace LatekajeAgent.Forms
 
             _lblError = new Label
             {
-                Location = new Point(x, 448),
+                Location = new Point(x, 378),
                 Size = new Size(w, 34),
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(185, 28, 28),
@@ -267,12 +264,12 @@ namespace LatekajeAgent.Forms
             _btnStart = new Button
             {
                 Text = "Mulai Pakai",
-                Location = new Point(x, 488),
-                Size = new Size(w, 38),
+                Location = new Point(x, 416),
+                Size = new Size(w, 40),
                 BackColor = Color.FromArgb(15, 118, 110),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
             };
             _btnStart.FlatAppearance.BorderSize = 0;
@@ -281,7 +278,7 @@ namespace LatekajeAgent.Forms
             _btnTechMode = new Button
             {
                 Text = "Mode Teknisi",
-                Location = new Point(x, 532),
+                Location = new Point(x, 464),
                 Size = new Size(120, 26),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.Transparent,
@@ -296,7 +293,7 @@ namespace LatekajeAgent.Forms
             _btnDefer = new Button
             {
                 Text = "Tutup / Pakai Nanti",
-                Location = new Point(x + w - 150, 532),
+                Location = new Point(x + w - 150, 464),
                 Size = new Size(150, 26),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(226, 232, 240),
@@ -314,24 +311,36 @@ namespace LatekajeAgent.Forms
                 Close();
             };
 
-            Controls.Add(headerPanel);
-            Controls.Add(lblSearch);
-            Controls.Add(_txtSearch);
-            Controls.Add(_lstMembers);
-            Controls.Add(_lblSelectedInfo);
-            Controls.Add(lblPurpose);
-            Controls.Add(_txtPurpose);
-            Controls.Add(_pnlDdmm);
-            Controls.Add(_lblError);
-            Controls.Add(_btnStart);
-            Controls.Add(_btnTechMode);
-            Controls.Add(_btnDefer);
+            _cardPanel.Controls.Add(headerPanel);
+            _cardPanel.Controls.Add(lblIdentifier);
+            _cardPanel.Controls.Add(_txtIdentifier);
+            _cardPanel.Controls.Add(_pnlMatchCard);
+            _cardPanel.Controls.Add(lblPurpose);
+            _cardPanel.Controls.Add(_txtPurpose);
+            _cardPanel.Controls.Add(_pnlDdmm);
+            _cardPanel.Controls.Add(_lblError);
+            _cardPanel.Controls.Add(_btnStart);
+            _cardPanel.Controls.Add(_btnTechMode);
+            _cardPanel.Controls.Add(_btnDefer);
+
+            Controls.Add(_cardPanel);
 
             FormClosing += CheckInForm_FormClosing;
-            Shown += (_, _) => _txtSearch.Focus();
+            Resize += (_, _) => CenterCard();
+            Load += (_, _) =>
+            {
+                CenterCard();
+                _txtIdentifier.Focus();
+            };
+            Shown += (_, _) =>
+            {
+                CenterCard();
+                Activate();
+                _txtIdentifier.Focus();
+            };
 
             ApplyState();
-            PopulateDirectoryList(string.Empty);
+            LookupExactIdentifier(string.Empty);
         }
 
         public void RefreshState(DeviceInfo device, AgentPolicy policy, bool isOnline, bool reloadDirectory)
@@ -352,9 +361,9 @@ namespace LatekajeAgent.Forms
             _isOnline = isOnline;
             ApplyState();
 
-            if (reloadDirectory || _lstMembers.Items.Count == 0)
+            if (reloadDirectory || _matchedMember == null)
             {
-                PopulateDirectoryList(_txtSearch.Text);
+                LookupExactIdentifier(_txtIdentifier.Text);
             }
         }
 
@@ -367,8 +376,6 @@ namespace LatekajeAgent.Forms
             string qr = string.IsNullOrWhiteSpace(_device.AssetQr) ? "-" : _device.AssetQr;
             string loc = string.IsNullOrWhiteSpace(_device.Location) ? "Inventaris TJKT" : _device.Location;
             _lblUnitSub.Text = $"{qr} · {loc}";
-
-            _lblTrackingBadge.Text = FormatTrackingBadge(_policy.TrackingLevel);
 
             if (_isOnline)
             {
@@ -386,83 +393,125 @@ namespace LatekajeAgent.Forms
             _pnlDdmm.Visible = _policy.RequireDdmm;
             _btnDefer.Visible = !_policy.PopupRequired;
 
-            // Adjust vertical layout cleanly based on DDMM visibility
-            int nextY = _policy.RequireDdmm ? 450 : 392;
-            _lblError.Location = new Point(22, nextY);
-            _btnStart.Location = new Point(22, nextY + 38);
-            _btnTechMode.Location = new Point(22, nextY + 82);
-            _btnDefer.Location = new Point(22 + 446 - 150, nextY + 82);
-            ClientSize = new Size(490, nextY + 118);
+            // Susun tinggi kartu sesuai visibilitas panel DDMM
+            int x = 24;
+            int w = CardWidth - 48;
+            int nextY = _policy.RequireDdmm ? 380 : 316;
+            _lblError.Location = new Point(x, nextY);
+            _btnStart.Location = new Point(x, nextY + 38);
+            _btnTechMode.Location = new Point(x, nextY + 88);
+            _btnDefer.Location = new Point(x + w - 150, nextY + 88);
+
+            int cardHeight = nextY + 128;
+            _cardPanel.Size = new Size(CardWidth, cardHeight);
+
+            if (_policy.PopupRequired)
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ControlBox = false;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                TopMost = true;
+                ShowInTaskbar = true;
+                BackColor = Color.FromArgb(15, 23, 42);
+                _cardPanel.BorderStyle = BorderStyle.FixedSingle;
+                WindowState = FormWindowState.Maximized;
+                CenterCard();
+            }
+            else
+            {
+                WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                ControlBox = true;
+                MaximizeBox = false;
+                MinimizeBox = true;
+                TopMost = true;
+                ShowInTaskbar = true;
+                BackColor = Color.FromArgb(248, 250, 252);
+                _cardPanel.BorderStyle = BorderStyle.None;
+                ClientSize = new Size(CardWidth, cardHeight);
+                _cardPanel.Location = new Point(0, 0);
+                CenterToScreen();
+            }
         }
 
-        private void PopulateDirectoryList(string query)
+        private void CenterCard()
         {
-            _currentMatches = _db.SearchDirectory(query, 60);
-            _lstMembers.BeginUpdate();
-            _lstMembers.Items.Clear();
-            foreach (DirectoryMember m in _currentMatches)
+            if (!_policy.PopupRequired)
             {
-                _lstMembers.Items.Add(m);
-            }
-            _lstMembers.EndUpdate();
-
-            if (_currentMatches.Count == 0)
-            {
-                _selectedMember = null;
-                int totalCount = _db.GetDirectoryCount();
-                _lblSelectedInfo.ForeColor = Color.FromArgb(180, 83, 9);
-                _lblSelectedInfo.Text = totalCount == 0
-                    ? "Daftar pengguna lokal kosong. Tunggu sinkronisasi atau gunakan Mode Teknisi."
-                    : "Tidak ada nama / NIS / NIP yang cocok.";
+                _cardPanel.Location = new Point(0, 0);
                 return;
             }
 
-            // Auto-select jika hanya 1 hasil atau cocok persis dengan NIS/NIP
-            if (_currentMatches.Count == 1 ||
-                (!string.IsNullOrWhiteSpace(query) &&
-                 string.Equals(_currentMatches[0].Code, query.Trim(), StringComparison.OrdinalIgnoreCase)))
-            {
-                _lstMembers.SelectedIndex = 0;
-            }
-            else if (_selectedMember != null)
-            {
-                int idx = _currentMatches.FindIndex(m => string.Equals(m.Code, _selectedMember.Code, StringComparison.OrdinalIgnoreCase));
-                if (idx >= 0)
-                {
-                    _lstMembers.SelectedIndex = idx;
-                }
-            }
+            int left = Math.Max(0, (ClientSize.Width - _cardPanel.Width) / 2);
+            int top = Math.Max(0, (ClientSize.Height - _cardPanel.Height) / 2);
+            _cardPanel.Location = new Point(left, top);
         }
 
-        private void LstMembers_SelectedIndexChanged(object? sender, EventArgs e)
+        private void LookupExactIdentifier(string rawInput)
         {
-            if (_lstMembers.SelectedItem is DirectoryMember member)
+            string query = (rawInput ?? string.Empty).Trim();
+            _matchedMember = string.IsNullOrEmpty(query)
+                ? null
+                : _db.FindDirectoryMemberExact(query);
+
+            if (_matchedMember != null)
             {
-                _selectedMember = member;
-                string grp = string.IsNullOrWhiteSpace(member.GroupName) ? (member.MemberType ?? "-") : member.GroupName;
-                _lblSelectedInfo.ForeColor = Color.FromArgb(15, 118, 110);
-                _lblSelectedInfo.Text = $"Terpilih: {member.Name} ({grp} · {member.Code})";
+                string grp = string.IsNullOrWhiteSpace(_matchedMember.GroupName)
+                    ? (_matchedMember.MemberType ?? "Pengguna")
+                    : _matchedMember.GroupName;
+
+                _pnlMatchCard.BackColor = Color.FromArgb(236, 253, 245);
+                _lblMatchStatus.ForeColor = Color.FromArgb(6, 95, 70);
+                _lblMatchStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+                _lblMatchStatus.Text = $"✓ {_matchedMember.Name} · {grp}";
                 HideError();
+                return;
             }
+
+            int totalCount = _db.GetDirectoryCount();
+            if (totalCount == 0)
+            {
+                _pnlMatchCard.BackColor = Color.FromArgb(255, 251, 235);
+                _lblMatchStatus.ForeColor = Color.FromArgb(146, 64, 14);
+                _lblMatchStatus.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+                _lblMatchStatus.Text = "Daftar pengguna lokal kosong. Tunggu sinkronisasi atau gunakan Mode Teknisi.";
+                return;
+            }
+
+            _pnlMatchCard.BackColor = Color.FromArgb(241, 245, 249);
+            _lblMatchStatus.ForeColor = Color.FromArgb(100, 116, 139);
+            _lblMatchStatus.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
+            _lblMatchStatus.Text = "Ketik NIS / NIP / Username lengkap Anda";
         }
 
-        private void TxtSearch_KeyDown(object? sender, KeyEventArgs e)
+        private void TxtPurpose_KeyDown(object? sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Down && _lstMembers.Items.Count > 0)
-            {
-                _lstMembers.Focus();
-                if (_lstMembers.SelectedIndex < 0)
-                {
-                    _lstMembers.SelectedIndex = 0;
-                }
-                e.Handled = true;
-            }
-            else if (e.KeyCode == Keys.Enter)
+            if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                if (_selectedMember == null && _lstMembers.Items.Count > 0)
+                if (_policy.RequireDdmm && string.IsNullOrWhiteSpace(_txtDdmm.Text))
                 {
-                    _lstMembers.SelectedIndex = 0;
+                    _txtDdmm.Focus();
+                }
+                else
+                {
+                    TrySubmit();
+                }
+            }
+        }
+
+        private void TxtIdentifier_KeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                LookupExactIdentifier(_txtIdentifier.Text);
+
+                if (_matchedMember == null)
+                {
+                    TrySubmit();
+                    return;
                 }
 
                 if (_policy.RequireDdmm)
@@ -479,11 +528,12 @@ namespace LatekajeAgent.Forms
         private void TrySubmit()
         {
             HideError();
+            LookupExactIdentifier(_txtIdentifier.Text);
 
-            if (_selectedMember == null)
+            if (_matchedMember == null)
             {
-                ShowError("Silakan pilih nama Anda dari daftar terlebih dahulu.");
-                _txtSearch.Focus();
+                ShowError("NIS / NIP / Username tidak ditemukan. Periksa kembali penulisan lengkap Anda.");
+                _txtIdentifier.Focus();
                 return;
             }
 
@@ -497,17 +547,17 @@ namespace LatekajeAgent.Forms
                     return;
                 }
 
-                if (string.IsNullOrWhiteSpace(_selectedMember.VerifyHash) || string.IsNullOrWhiteSpace(_policy.DeviceSalt))
+                if (string.IsNullOrWhiteSpace(_matchedMember.VerifyHash) || string.IsNullOrWhiteSpace(_policy.DeviceSalt))
                 {
-                    ShowError("Data verifikasi DDMM akun ini belum tersinkron. Hubungi Toolman/KKK atau gunakan Mode Teknisi.");
+                    ShowError("Data verifikasi DDMM akun ini belum tersedia. Hubungi Toolman/KKK atau gunakan Mode Teknisi.");
                     return;
                 }
 
                 bool valid = CryptoHelper.VerifyDdmmOffline(
-                    _selectedMember.Code,
+                    _matchedMember.Code,
                     ddmm,
                     _policy.DeviceSalt,
-                    _selectedMember.VerifyHash);
+                    _matchedMember.VerifyHash);
 
                 if (!valid)
                 {
@@ -520,11 +570,11 @@ namespace LatekajeAgent.Forms
 
             Selection = new CheckInSelection
             {
-                BorrowerCode = _selectedMember.Code,
-                BorrowerName = _selectedMember.Name,
-                BorrowerGroup = string.IsNullOrWhiteSpace(_selectedMember.GroupName)
-                    ? _selectedMember.MemberType
-                    : _selectedMember.GroupName,
+                BorrowerCode = _matchedMember.Code,
+                BorrowerName = _matchedMember.Name,
+                BorrowerGroup = string.IsNullOrWhiteSpace(_matchedMember.GroupName)
+                    ? _matchedMember.MemberType
+                    : _matchedMember.GroupName,
                 Purpose = string.IsNullOrWhiteSpace(_txtPurpose.Text) ? null : _txtPurpose.Text.Trim(),
                 IsTechnician = false,
             };
@@ -554,6 +604,7 @@ namespace LatekajeAgent.Forms
                 StartPosition = FormStartPosition.CenterParent,
                 MaximizeBox = false,
                 MinimizeBox = false,
+                TopMost = true,
                 ClientSize = new Size(340, 150),
                 Font = new Font("Segoe UI", 9.5f),
                 BackColor = Color.White,
@@ -645,12 +696,23 @@ namespace LatekajeAgent.Forms
             }
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (!_allowClose && _policy.PopupRequired && keyData == (Keys.Alt | Keys.F4))
+            {
+                ShowError("Silakan masukkan NIS / NIP / Username Anda terlebih dahulu, atau gunakan Mode Teknisi.");
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private void CheckInForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
-            if (!_allowClose && e.CloseReason == CloseReason.UserClosing && _policy.PopupRequired)
+            if (!_allowClose && _policy.PopupRequired && e.CloseReason != CloseReason.WindowsShutDown)
             {
                 e.Cancel = true;
-                ShowError("Silakan isi identitas pengguna terlebih dahulu, atau gunakan Mode Teknisi.");
+                ShowError("Silakan masukkan NIS / NIP / Username Anda terlebih dahulu, atau gunakan Mode Teknisi.");
             }
         }
 
@@ -663,18 +725,6 @@ namespace LatekajeAgent.Forms
         private void HideError()
         {
             _lblError.Visible = false;
-        }
-
-        public static string FormatTrackingBadge(int level)
-        {
-            return level switch
-            {
-                0 => "Mode Pencatatan: Level 0 (Sesi & Hardware Saja)",
-                1 => "Mode Pencatatan: Level 1 (Sesi & Ringkasan Aplikasi)",
-                2 => "Mode Pencatatan: Level 2 (Aplikasi, Jendela Aktif & USB)",
-                3 => "Mode Pencatatan: Level 3 (Aplikasi, Jendela, USB & Domain Aktif)",
-                _ => "Mode Pencatatan: Level 2 (Aplikasi, Jendela Aktif & USB)",
-            };
         }
     }
 }

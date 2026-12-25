@@ -21,6 +21,7 @@ namespace LatekajeAgent
         private readonly ApiClient _api;
         private readonly TelemetryCollector _telemetry;
         private readonly ActivityTracker _activityTracker;
+        private readonly AutoUpdateService _autoUpdater;
         private readonly SyncManager _syncManager;
 
         private readonly NotifyIcon _notifyIcon;
@@ -33,6 +34,7 @@ namespace LatekajeAgent
         private readonly ToolStripMenuItem _miReportDamage;
         private readonly ToolStripMenuItem _miEndSession;
         private readonly ToolStripMenuItem _miSyncNow;
+        private readonly ToolStripMenuItem _miCheckUpdate;
 
         private readonly SynchronizationContext _uiContext;
         private readonly System.Windows.Forms.Timer _heartbeatTimer;
@@ -79,8 +81,10 @@ namespace LatekajeAgent
             _api = new ApiClient(_config);
             _telemetry = new TelemetryCollector();
             _activityTracker = new ActivityTracker();
-            _syncManager = new SyncManager(_db, _api, _telemetry);
+            _autoUpdater = new AutoUpdateService(_api, _db.DataDirectory);
+            _syncManager = new SyncManager(_db, _api, _telemetry, _autoUpdater);
 
+            _autoUpdater.UpdateStaged += OnUpdateStaged;
             _syncManager.PolicyAndDeviceUpdated += OnPolicyAndDeviceUpdated;
             _syncManager.DirectoryUpdated += OnDirectoryUpdated;
             _syncManager.StatusChanged += OnSyncStatusChanged;
@@ -89,13 +93,14 @@ namespace LatekajeAgent
             _menu = new ContextMenuStrip();
             _miUnit = new ToolStripMenuItem("Unit: -") { Enabled = false };
             _miUser = new ToolStripMenuItem("Pengguna: Belum Check-in") { Enabled = false };
-            _miDuration = new ToolStripMenuItem("Durasi: 0 menit") { Enabled = false };
+            _miDuration = new ToolStripMenuItem("Durasi: Menunggu Check-in") { Enabled = false };
             _miStatus = new ToolStripMenuItem("Status: Menghubungkan...") { Enabled = false };
 
             _miSwitchOrCheckIn = new ToolStripMenuItem("Check-in / Mulai Pakai", null, (_, _) => OnSwitchOrCheckInClicked());
             _miReportDamage = new ToolStripMenuItem("Lapor Kerusakan PC/Laptop", null, (_, _) => OnReportDamageClicked());
             _miEndSession = new ToolStripMenuItem("Selesai Pakai", null, (_, _) => OnEndSessionClicked());
             _miSyncNow = new ToolStripMenuItem("Sinkronkan Sekarang", null, async (_, _) => await OnManualSyncClickedAsync());
+            _miCheckUpdate = new ToolStripMenuItem("Cek Update Sekarang", null, async (_, _) => await OnManualCheckUpdateClickedAsync());
 
             _menu.Items.Add(_miUnit);
             _menu.Items.Add(_miUser);
@@ -107,6 +112,7 @@ namespace LatekajeAgent
             _menu.Items.Add(_miEndSession);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_miSyncNow);
+            _menu.Items.Add(_miCheckUpdate);
 
             _notifyIcon = new NotifyIcon
             {
@@ -213,6 +219,18 @@ namespace LatekajeAgent
             }, null);
         }
 
+        private void OnUpdateStaged(string version)
+        {
+            _uiContext.Post(_ =>
+            {
+                _notifyIcon.ShowBalloonTip(
+                    4500,
+                    "Update LATEKAJE-Agent Siap",
+                    $"Update LATEKAJE-Agent v{version} siap, otomatis terpasang saat PC dinyalakan ulang.",
+                    ToolTipIcon.Info);
+            }, null);
+        }
+
         private void RefreshTrayUi()
         {
             bool hasSession = _activeSession != null;
@@ -223,8 +241,8 @@ namespace LatekajeAgent
                 ? $"Pengguna: {_activeSession!.BorrowerName} ({_activeSession.BorrowerCode ?? "-"})"
                 : "Pengguna: Belum Check-in";
             _miDuration.Text = hasSession
-                ? $"Durasi: {_activeSession!.DurationMinutes} menit (Lv {_activeSession.TrackingLevel})"
-                : $"Mode Pencatatan: Level {_policy.TrackingLevel}";
+                ? $"Durasi: {_activeSession!.DurationMinutes} menit"
+                : "Durasi: Menunggu Check-in";
             _miStatus.Text = isOnline
                 ? "Status: Online · Tersinkron"
                 : "Status: Offline · Antrean SQLite Lokal";
@@ -246,7 +264,9 @@ namespace LatekajeAgent
         {
             if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
             {
-                _openCheckInForm.WindowState = FormWindowState.Normal;
+                _openCheckInForm.WindowState = _policy.PopupRequired
+                    ? FormWindowState.Maximized
+                    : FormWindowState.Normal;
                 _openCheckInForm.Activate();
                 return;
             }
@@ -428,6 +448,39 @@ namespace LatekajeAgent
             }
         }
 
+        private async Task OnManualCheckUpdateClickedAsync()
+        {
+            AutoUpdateCheckResult res = await _syncManager.CheckForUpdatesNowAsync();
+            switch (res.Status)
+            {
+                case AutoUpdateStatus.StagedNewUpdate:
+                    // Balon notifikasi sudah ditampilkan otomatis melalui event UpdateStaged
+                    break;
+                case AutoUpdateStatus.AlreadyStaged:
+                    _notifyIcon.ShowBalloonTip(
+                        4000,
+                        "Update LATEKAJE-Agent Siap",
+                        $"Update LATEKAJE-Agent v{res.TargetVersion} siap, otomatis terpasang saat PC dinyalakan ulang.",
+                        ToolTipIcon.Info);
+                    break;
+                case AutoUpdateStatus.UpToDate:
+                case AutoUpdateStatus.NoRelease:
+                    _notifyIcon.ShowBalloonTip(
+                        3000,
+                        "LATEKAJE Lab Agent",
+                        $"LATEKAJE-Agent v{ApiClient.AgentVersion} sudah merupakan versi terbaru.",
+                        ToolTipIcon.Info);
+                    break;
+                default:
+                    _notifyIcon.ShowBalloonTip(
+                        3500,
+                        "Cek Update Gagal",
+                        "Server LATEKAJE belum dapat dijangkau atau file update gagal diverifikasi.",
+                        ToolTipIcon.Warning);
+                    break;
+            }
+        }
+
         private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
         {
             if (e.IsAvailable && !_isShuttingDown)
@@ -493,7 +546,9 @@ namespace LatekajeAgent
                 _notifyIcon.Visible = false;
                 _notifyIcon.Dispose();
                 _menu.Dispose();
+                _autoUpdater.UpdateStaged -= OnUpdateStaged;
                 _syncManager.Dispose();
+                _autoUpdater.Dispose();
                 _api.Dispose();
             }
 

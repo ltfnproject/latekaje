@@ -470,7 +470,10 @@
                     </div>
                     <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
                         @if ($currentRelease && $currentRelease['exists'])
-                            <a href="{{ route('files.agent.download') }}" class="lk-dm-btn lk-dm-btn-primary">
+                            <a href="{{ route('files.agent.update-package') }}" class="lk-dm-btn lk-dm-btn-primary">
+                                📦 Download Paket Update (.zip)
+                            </a>
+                            <a href="{{ route('files.agent.download') }}" class="lk-dm-btn">
                                 ⬇ Download LATEKAJE-Agent.exe (v{{ $currentRelease['version'] }})
                             </a>
                         @endif

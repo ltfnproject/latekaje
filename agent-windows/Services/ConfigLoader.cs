@@ -40,7 +40,7 @@ namespace LatekajeAgent.Services
                     "Cara pemasangan:\n" +
                     "1. Buka LATEKAJE v4 -> menu Monitor PC & Laptop.\n" +
                     "2. Daftarkan unit PC/Laptop ini, lalu unduh Paket Siap Pasang (.zip).\n" +
-                    "3. Ekstrak file ZIP dan jalankan install-agent.ps1 sebagai Administrator (atau taruh config.json di folder yang sama dengan LATEKAJE-Agent.exe untuk mode demo).");
+                    "3. Ekstrak file ZIP lalu double-click PASANG-LATEKAJE.bat (klik Yes pada jendela UAC), atau taruh config.json di folder yang sama dengan LATEKAJE-Agent.exe untuk mode demo).");
             }
 
             try
