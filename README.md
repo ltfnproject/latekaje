@@ -19,7 +19,7 @@ Dibangun dengan **Laravel 13 (`13.49`) + Filament 5 (`5.12`) + Livewire 4 (`4.4`
 > - ✅ **Fase 1 & 1.5** — Pengamanan 8 lapis, Tata Kelola 5 Role TJKT, Audit Log *immutable*, Dark/Light Mode, Deploy VPS Docker.
 > - ✅ **Fase 2** — 3 Klasifikasi Barang (Satuan, Wadah Massal, BHP), 9 Kategori TJKT + Auto-Code, Barang Masuk / Pengadaan + Foto Privat + Edit/Rollback Atomik, Status `Terpasang Tetap` / `Komponen Induk` / `Afkir`, Delegasi KKK → Toolman.
 > - ✅ **Fase 2.5** — Katalog Master 155+ TJKT (`TjktCatalogSeeder`), Cetak QR 5 Preset Monokrom `#000000` (`INVENTARIS TJKT`), Pelacakan Status Cetak, & **Export Native Brother P-touch Editor 6 (`.lbxs` database tertanam siap Auto-Cut PT-P750W)**.
-> - ✅ **Fase 3A & 3B** — Kit Custom 1× Scan, Keranjang Pinjam 1 Layar (tanpa PIN 6 digit), Mode Harian vs `Berjangka`, ACC Selektif Alat Kritis, Pengembalian Parsial Wajib Foto Kamera + Antrean Verifikasi, & Tiket Kerusakan/Servis (`SRVS-YYYY-####`).
+> - ✅ **Fase 3A & 3B** — Kit Custom 1× Scan, Keranjang Pinjam 1 Layar, Mode Harian vs `Berjangka`, ACC Selektif Alat Kritis, Pengembalian Parsial Wajib Foto Kamera + Antrean Verifikasi, & Tiket Kerusakan/Servis (`SRVS-YYYY-####`).
 > - ✅ **Fase 4** — **Laporan Global, Sumber Anggaran, KIR Ruangan** (`/admin/inventory-reports`), **Cetak Resmi HTML A4/F4 TTD 3 Pihak**, & **Export Excel 6-Sheet** anti *Formula Injection* (Toolman khusus KIR & Operasional tanpa `Rp`).
 > - ✅ **Penyempurnaan Operasional & Keamanan** — **Dual-Mode WhatsApp (`GOWA` + `Official Meta Cloud API`)**, **Info Teknis Opsional Unit (`MAC Address` & Catatan Teknis)**, **Pindah Batch 3 Arah & Transfer Foto**, **Server-Side Search (>500 Unit)**, **Bar Scan Cepat & Bulk Actions Kit**, **Tab QR Belum Dicetak & Cetak QR per Barang di Barang Masuk**, **Modal 27 Barcode Setting Deli ES228WB**, `ws-listener` bundle lokal bebas CDN, serta **Patch Keamanan Dependency (`composer audit`)**.
 > - ✅ **Fase 5A & 5B** — Auto-Backup Harian DB + Foto Privat ke Google Drive (`rclone` `scope=drive.file`), Cron Laravel `schedule:run` (rekap WA sore otomatis), **Command Alert WA Sistem (`php artisan system:notify-wa`)**, & **SOP Uji Simulasi Restore** (terverifikasi sukses).
@@ -48,7 +48,7 @@ Dibangun dengan **Laravel 13 (`13.49`) + Filament 5 (`5.12`) + Livewire 4 (`4.4`
 
 ## 1. Ringkasan & Alur Kerja
 
-LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pengadaan barang masuk, pencetakan stiker QR, cek cepat alat, peminjaman multi-item dalam 1 layar (tanpa PIN 6 digit), pengembalian penuh/parsial dengan bukti foto, pelacakan perbaikan dan afkir, hingga pelaporan KIR ruangan dan backup otomatis:
+LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pengadaan barang masuk, pencetakan stiker QR, cek cepat alat, peminjaman multi-item dalam 1 layar, pengembalian penuh/parsial dengan bukti foto, pelacakan perbaikan dan afkir, hingga pelaporan KIR ruangan dan backup otomatis:
 
 ```text
 1. BARANG MASUK & LABEL QR
@@ -58,7 +58,7 @@ LATEKAJE v4 menyatukan seluruh siklus hidup alat jurusan TJKT — mulai dari pen
      → Cetak QR 5 Preset Monokrom (#000000) per batch / per barang pilihan / tab Belum Dicetak
        atau 1-klik unduh file native Brother P-touch Editor 6 (.lbxs) untuk PT-P750W.
 
-2. PINJAM ALAT (KERANJANG 1 LAYAR — TANPA PIN 6 DIGIT)
+2. PINJAM ALAT (KERANJANG 1 LAYAR)
    Scan beruntun: Unit Satuan + Kit Custom (1× Scan) + Wadah Massal (qty)
      • Di HP/Tablet (HTTPS): kamera belakang otomatis menyala tanpa memunculkan keyboard virtual.
      • Di PC/Laptop: kamera default mati & input otomatis fokus untuk USB 2D QR Scanner (Enter → Beep → Refocus).
@@ -339,7 +339,7 @@ Cakupan pengujian terverifikasi (**89 tests — 88 passed, 1 skipped, 0 failed, 
 - `AccountMemberUnificationTest` & `UnifiedAccountManagementTest`: sinkronisasi 2 arah `users` ⇄ `members`, domain `@smkw9jepara.sch.id`, isolasi RBAC Toolman/KKK, rotasi 1-klik Siswa ↔ Admin Prakerin, `Cek Alat (Scan QR)`, serta **Dashboard Peminjam Mobile-First**.
 - `Phase2InventoryTest`, `UnitOptionalSpecsTest`, & `ProcurementTransferTest`: 9 kategori TJKT, delegasi KKK → Toolman, barang masuk Aset + BHP + foto privat + edit/rollback atomik, info teknis opsional (`MAC Address` & catatan teknis), pindah batch 3 arah, & transfer foto.
 - `Phase25PrintAndCatalogTest` & `QrPrintFilterAndKitBulkTest`: 5 preset monokrom `/print-qr`, Export `.lbxs` Brother P-touch Editor 6, tab status QR di Unit/Kit/Barang Masuk, cetak QR per barang (`asset_ids`), & bulk actions Kit Custom.
-- `Phase3ACheckoutAndKitTest`, `Phase3BReturnVerificationAndTicketsTest`, & `KitScanAndDropdownSearchTest`: Kit Custom 1× Scan + bar scan cepat, server-side search (>500 unit), Keranjang Checkout 1 Layar tanpa PIN, mode Harian vs `Berjangka`, ACC selektif, pengembalian parsial wajib foto kamera, antrean verifikasi, & Tiket Kerusakan/Servis.
+- `Phase3ACheckoutAndKitTest`, `Phase3BReturnVerificationAndTicketsTest`, & `KitScanAndDropdownSearchTest`: Kit Custom 1× Scan + bar scan cepat, server-side search (>500 unit), Keranjang Checkout 1 Layar, mode Harian vs `Berjangka`, ACC selektif, pengembalian parsial wajib foto kamera, antrean verifikasi, & Tiket Kerusakan/Servis.
 - `Phase4ReportsAndKirTest`: 4 tab `/admin/inventory-reports`, isolasi finansial Toolman (`Rp` terkunci `403`), cetak A4/F4 TTD 3 pihak, & Export Excel 6-Sheet.
 - `WhatsAppMetaCloudTest` & `SystemNotifyWaCommandTest`: dual-mode WA `GOWA`/`Meta Cloud API`, enkripsi token, sanitasi param template, & command alert sistem `system:notify-wa`.
 - `ThemeModeTest` & uji fungsional/smoke (`AdminSmokeTest`, `AccountSecurityTest`, `CodeLoginTest`, `DumpReviewTest`, `KioskTest`, `LoginRedirectTest`, `MemberLoanVisibilityTest`, `ExampleTest`).
