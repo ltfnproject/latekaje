@@ -23,6 +23,7 @@ services:
       TZ: Asia/Jakarta
     volumes:
       - ./src:/var/www/html
+      - ./src/deploy/docker-eskasongo/nginx-upload.conf:/opt/docker/etc/nginx/vhost.common.d/99-upload-limit.conf:ro
     tmpfs:
       - /tmp:size=128m
     labels:

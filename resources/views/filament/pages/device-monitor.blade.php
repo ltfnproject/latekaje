@@ -47,6 +47,7 @@
             color: var(--lk-text); font-size: 0.82rem; font-weight: 600; cursor: pointer; text-decoration: none;
         }
         .lk-dm-btn:hover { background: var(--lk-surface-hover); }
+        .lk-dm-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         .lk-dm-btn-primary { background: var(--lk-primary); border-color: var(--lk-primary); color: #fff; }
         .lk-dm-btn-primary:hover { background: var(--lk-primary-hover); color: #fff; }
         .lk-dm-btn-danger { background: var(--lk-danger-soft); border-color: var(--lk-danger); color: var(--lk-danger-text); }
@@ -529,12 +530,49 @@
                         @endif
                     </div>
 
-                    <form wire:submit="uploadRelease" style="display:flex;flex-direction:column;gap:0.8rem;">
+                    <form
+                        wire:submit="uploadRelease"
+                        x-data="{ uploading: false, progress: 0, uploadError: false }"
+                        x-on:livewire-upload-start="uploading = true; progress = 0; uploadError = false"
+                        x-on:livewire-upload-finish="uploading = false; progress = 100"
+                        x-on:livewire-upload-cancel="uploading = false; progress = 0"
+                        x-on:livewire-upload-error="uploading = false; uploadError = true"
+                        x-on:livewire-upload-progress="progress = $event.detail.progress"
+                        style="display:flex;flex-direction:column;gap:0.8rem;"
+                    >
                         <div class="lk-dm-form-grid">
                             <label class="lk-dm-field">
                                 <span>File LATEKAJE-Agent.exe</span>
                                 <input type="file" wire:model="releaseFile" accept=".exe" class="lk-dm-input" />
                                 @error('releaseFile') <span class="lk-dm-err">{{ $message }}</span> @enderror
+
+                                <div x-show="uploading" x-cloak style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.25rem;">
+                                    <div class="lk-dm-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" x-bind:aria-valuenow="progress">
+                                        <div
+                                            style="background:var(--lk-primary);height:100%;transition:width 0.15s ease;"
+                                            x-bind:style="{ width: progress + '%' }"
+                                        ></div>
+                                    </div>
+                                    <div class="lk-dm-sub" style="margin:0;color:var(--lk-primary-text);font-weight:600;">
+                                        Mengunggah file ke server... <span x-text="progress"></span>% (mohon tunggu hingga 100%)
+                                    </div>
+                                </div>
+
+                                <div
+                                    x-show="uploadError"
+                                    x-cloak
+                                    style="margin-top:0.25rem;padding:0.45rem 0.65rem;border-radius:0.5rem;background:var(--lk-danger-soft);border:1px solid var(--lk-danger);color:var(--lk-danger-text);font-size:0.78rem;font-weight:600;"
+                                >
+                                    Unggahan file gagal. Periksa koneksi jaringan atau batas ukuran upload server (maks 100 MB), lalu coba lagi.
+                                </div>
+
+                                @if ($releaseFile)
+                                    <div x-show="!uploading && !uploadError" style="margin-top:0.25rem;">
+                                        <span class="lk-dm-badge lk-dm-badge-success">
+                                            ✓ File siap disimpan: {{ $releaseFile->getClientOriginalName() }}
+                                        </span>
+                                    </div>
+                                @endif
                             </label>
                             <label class="lk-dm-field">
                                 <span>Nomor Versi</span>
@@ -550,8 +588,16 @@
                         </label>
 
                         <div>
-                            <button type="submit" class="lk-dm-btn lk-dm-btn-primary">
-                                Unggah Rilis .exe
+                            <button
+                                type="submit"
+                                class="lk-dm-btn lk-dm-btn-primary"
+                                x-bind:disabled="uploading"
+                                wire:loading.attr="disabled"
+                                wire:target="releaseFile,uploadRelease"
+                            >
+                                <span x-show="!uploading" wire:loading.remove wire:target="releaseFile,uploadRelease">Unggah Rilis .exe</span>
+                                <span x-show="uploading" x-cloak>Mengunggah...</span>
+                                <span x-show="!uploading" wire:loading wire:target="releaseFile,uploadRelease">Mengunggah...</span>
                             </button>
                         </div>
                     </form>
