@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Template Auto-Backup Harian LATEKAJE v4 (VPS eskasongo)
+# Salin ke: /home/eskasongo/docker/smk-latekaje-web/backups/backup-latekaje.sh
+# Lalu kunci izin: chmod 700 /home/eskasongo/docker/smk-latekaje-web/backups/backup-latekaje.sh
+#
+# JANGAN PERNAH menyimpan password DB asli di dalam script ini atau mengunggah file .env ke cloud!
+# Script ini membaca kredensial DB langsung dari ./src/.env (chmod 600).
+
+set -euo pipefail
+umask 077
+
+# === Konfigurasi (sesuaikan bila path berbeda) ===
+STACK_DIR="/home/eskasongo/docker/smk-latekaje-web"
+SRC_DIR="${STACK_DIR}/src"
+ENV_FILE="${SRC_DIR}/.env"
+BACKUP_DIR="${STACK_DIR}/backups"
+DB_BACKUP_DIR="${BACKUP_DIR}/db"
+PRIV_BACKUP_DIR="${BACKUP_DIR}/private"
+LOG_FILE="${BACKUP_DIR}/backup.log"
+
+DB_CONTAINER="core-db-mysql"
+APP_CONTAINER="smk-latekaje-web"
+DB_NAME="smk_latekaje"
+DB_USER="smk_latekaje"
+
+# Remote rclone (setup OAuth scope=drive.file ke akun backup@sekolah.sch.id)
+RCLONE_REMOTE="gdrive:VPS-ESKASONGO/backup-db/LATEKAJE"
+LOCAL_RETENTION_DAYS=7
+CLOUD_RETENTION_AGE="30d"
+
+TIMESTAMP="$(date '+%Y%m%d_%H%M')"
+DB_FILE="${DB_BACKUP_DIR}/db_${TIMESTAMP}.sql.gz"
+PRIV_FILE="${PRIV_BACKUP_DIR}/private_${TIMESTAMP}.tar.gz"
+CURRENT_STEP="inisialisasi"
+
+mkdir -p "${DB_BACKUP_DIR}" "${PRIV_BACKUP_DIR}"
+chmod 700 "${BACKUP_DIR}" "${DB_BACKUP_DIR}" "${PRIV_BACKUP_DIR}"
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] $*" | tee -a "${LOG_FILE}"
+}
+
+on_exit() {
+    local exit_code=$?
+    unset MYSQL_PWD || true
+    if [[ ${exit_code} -ne 0 ]]; then
+        local err_msg="Backup LATEKAJE gagal pada tahap: ${CURRENT_STEP} (exit=${exit_code}, file_log=${LOG_FILE}). Mohon segera cek VPS."
+        log "ERROR: ${err_msg}"
+        docker exec -u application "${APP_CONTAINER}" \
+            php artisan system:notify-wa "${err_msg}" \
+            --title="BACKUP LATEKAJE GAGAL" >> "${LOG_FILE}" 2>&1 || true
+    fi
+}
+trap on_exit EXIT
+
+log "=== Mulai Backup Harian LATEKAJE (${TIMESTAMP}) ==="
+
+# 1. Ambil DB_PASSWORD dari .env tanpa menampilkannya ke log / argv proses
+CURRENT_STEP="baca .env"
+if [[ ! -f "${ENV_FILE}" ]]; then
+    log "File .env tidak ditemukan: ${ENV_FILE}"
+    exit 1
+fi
+
+DB_PASS="$(grep -m 1 -E '^DB_PASSWORD=' "${ENV_FILE}" | cut -d '=' -f 2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+if [[ -z "${DB_PASS}" ]]; then
+    log "DB_PASSWORD kosong di ${ENV_FILE}"
+    exit 1
+fi
+
+# 2. Dump & kompres database MySQL
+CURRENT_STEP="mysqldump"
+log "Dump database ${DB_NAME} dari container ${DB_CONTAINER}..."
+docker exec -e MYSQL_PWD="${DB_PASS}" "${DB_CONTAINER}" \
+    mysqldump --no-tablespaces --single-transaction --routines --triggers \
+    -u "${DB_USER}" "${DB_NAME}" | gzip -9 > "${DB_FILE}"
+chmod 600 "${DB_FILE}"
+unset DB_PASS
+
+# 3. Validasi integritas file SQL gzip (wajib lolos gzip -t & penanda Dump completed)
+CURRENT_STEP="validasi dump"
+gzip -t "${DB_FILE}"
+if ! gzip -dc "${DB_FILE}" | grep -- '-- Dump completed' > /dev/null; then
+    log "Penanda '-- Dump completed' tidak ditemukan pada ${DB_FILE}!"
+    exit 1
+fi
+log "Dump DB valid: $(du -h "${DB_FILE}" | cut -f1) -> ${DB_FILE}"
+
+# 4. Arsip foto privat (TANPA .env!)
+CURRENT_STEP="arsip foto privat"
+if [[ -d "${SRC_DIR}/storage/app/private" ]]; then
+    tar -czf "${PRIV_FILE}" -C "${SRC_DIR}/storage/app" private
+    chmod 600 "${PRIV_FILE}"
+    tar -tzf "${PRIV_FILE}" > /dev/null
+    log "Arsip foto privat valid: $(du -h "${PRIV_FILE}" | cut -f1) -> ${PRIV_FILE}"
+else
+    log "PERINGATAN: Folder storage/app/private tidak ditemukan, lewati arsip foto."
+fi
+
+# 5. Upload off-site ke Google Drive via rclone
+CURRENT_STEP="upload rclone"
+log "Upload backup ke ${RCLONE_REMOTE}..."
+rclone copy "${DB_FILE}" "${RCLONE_REMOTE}/db/" --log-level=ERROR
+if [[ -f "${PRIV_FILE}" ]]; then
+    rclone copy "${PRIV_FILE}" "${RCLONE_REMOTE}/private/" --log-level=ERROR
+fi
+
+# 6. Retensi (hanya dijalankan bila seluruh backup & upload sukses)
+CURRENT_STEP="retensi lokal & cloud"
+find "${DB_BACKUP_DIR}" -type f -name 'db_*.sql.gz' -mtime +"${LOCAL_RETENTION_DAYS}" -delete
+find "${PRIV_BACKUP_DIR}" -type f -name 'private_*.tar.gz' -mtime +"${LOCAL_RETENTION_DAYS}" -delete
+
+rclone delete "${RCLONE_REMOTE}/db/" --min-age "${CLOUD_RETENTION_AGE}" --log-level=ERROR
+rclone delete "${RCLONE_REMOTE}/private/" --min-age "${CLOUD_RETENTION_AGE}" --log-level=ERROR
+
+CURRENT_STEP="selesai"
+log "=== Backup Harian LATEKAJE Sukses (${TIMESTAMP}) ==="
