@@ -263,6 +263,68 @@
                     @endif
                 </div>
 
+                @if (! empty($result['device_monitor']))
+                    @php($dm = $result['device_monitor'])
+                    <div class="lk-card">
+                        <div class="lk-card-head">
+                            <div>
+                                <h3 class="lk-card-title">Monitor PC &amp; Laptop (LATEKAJE Lab Agent)</h3>
+                                <p class="lk-card-sub">
+                                    @if (! $dm['is_active'])
+                                        <span class="lk-pill lk-pill-danger">Nonaktif</span>
+                                    @elseif ($dm['in_use'])
+                                        <span class="lk-pill lk-pill-success">Sedang Dipakai: {{ $dm['active_user'] }}</span>
+                                    @else
+                                        <span class="lk-pill lk-pill-info">Idle / Offline</span>
+                                    @endif
+                                    · Terakhir Sync: <strong>{{ $dm['last_seen_at'] }}</strong>
+                                    @if (! empty($dm['hostname']))
+                                        · Host: <code>{{ $dm['hostname'] }}</code>
+                                    @endif
+                                </p>
+                            </div>
+                            <a href="{{ $dm['monitor_url'] }}" class="lk-btn lk-btn-sm lk-btn-primary">
+                                Buka Monitor PC &amp; Laptop →
+                            </a>
+                        </div>
+
+                        @if (! empty($dm['hardware_alert']))
+                            <div class="lk-alert lk-alert-danger" style="margin-bottom:0.75rem;">
+                                <strong>⚠️ Alert Hardware:</strong> {{ $dm['hardware_alert'] }}
+                            </div>
+                        @endif
+
+                        @if (empty($dm['recent_sessions']))
+                            <p class="lk-card-sub">Belum ada riwayat sesi pemakaian dari Lab Agent untuk unit ini.</p>
+                        @else
+                            <div class="lk-about-table-wrap">
+                                <table class="lk-about-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Pengguna</th>
+                                            <th>Grup / Kelas</th>
+                                            <th>Mulai</th>
+                                            <th>Durasi</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($dm['recent_sessions'] as $ds)
+                                            <tr>
+                                                <td><strong>{{ $ds['borrower_name'] }}</strong></td>
+                                                <td>{{ $ds['borrower_group'] }}</td>
+                                                <td>{{ $ds['started_at'] }}</td>
+                                                <td>{{ $ds['duration_minutes'] }} mnt</td>
+                                                <td>{{ $ds['end_reason'] }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endif
+                    </div>
+                @endif
+
                 @if (! empty($result['recent_loans']) || ! empty($result['tickets']))
                     <div class="lk-about-two-col">
                         <div class="lk-card">

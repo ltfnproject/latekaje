@@ -1,0 +1,899 @@
+@php
+    use App\Filament\Pages\DeviceMonitor;
+    use App\Services\DeviceAgentReleaseService;
+@endphp
+
+<x-filament-panels::page>
+    <style>
+        .lk-dm-wrap { display: flex; flex-direction: column; gap: 1rem; color: var(--lk-text); }
+        .lk-dm-topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+        .lk-dm-tabs { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+        .lk-dm-tab {
+            padding: 0.5rem 0.9rem; border-radius: 0.55rem; border: 1px solid var(--lk-border);
+            background: var(--lk-surface); color: var(--lk-text-muted); font-size: 0.85rem; font-weight: 600;
+            cursor: pointer; transition: all 0.15s ease;
+        }
+        .lk-dm-tab:hover { background: var(--lk-surface-hover); color: var(--lk-text); }
+        .lk-dm-tab.is-active {
+            background: var(--lk-primary); border-color: var(--lk-primary); color: #fff;
+        }
+        .lk-dm-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; }
+        .lk-dm-kpi {
+            background: var(--lk-surface); border: 1px solid var(--lk-border-subtle); border-radius: 0.75rem;
+            padding: 0.9rem 1rem; box-shadow: var(--lk-shadow);
+        }
+        .lk-dm-kpi-label { font-size: 0.78rem; color: var(--lk-text-muted); font-weight: 600; }
+        .lk-dm-kpi-val { font-size: 1.6rem; font-weight: 800; margin-top: 0.2rem; color: var(--lk-text); }
+        .lk-dm-kpi-val.is-success { color: var(--lk-success-text); }
+        .lk-dm-kpi-val.is-danger { color: var(--lk-danger-text); }
+        .lk-dm-card {
+            background: var(--lk-surface); border: 1px solid var(--lk-border-subtle); border-radius: 0.75rem;
+            padding: 1rem 1.15rem; box-shadow: var(--lk-shadow);
+        }
+        .lk-dm-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0.75rem; margin-bottom: 0.85rem; }
+        .lk-dm-title { font-size: 1rem; font-weight: 700; margin: 0; color: var(--lk-text); }
+        .lk-dm-sub { font-size: 0.82rem; color: var(--lk-text-muted); margin: 0.2rem 0 0; }
+        .lk-dm-filters { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; margin-bottom: 0.85rem; }
+        .lk-dm-input, .lk-dm-select, .lk-dm-textarea {
+            background: var(--lk-surface-alt); color: var(--lk-text); border: 1px solid var(--lk-border);
+            border-radius: 0.5rem; padding: 0.45rem 0.7rem; font-size: 0.84rem;
+        }
+        .lk-dm-input:focus, .lk-dm-select:focus, .lk-dm-textarea:focus {
+            outline: 2px solid var(--lk-primary-border); border-color: var(--lk-primary);
+        }
+        .lk-dm-btn {
+            display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.85rem;
+            border-radius: 0.5rem; border: 1px solid var(--lk-border); background: var(--lk-surface-alt);
+            color: var(--lk-text); font-size: 0.82rem; font-weight: 600; cursor: pointer; text-decoration: none;
+        }
+        .lk-dm-btn:hover { background: var(--lk-surface-hover); }
+        .lk-dm-btn-primary { background: var(--lk-primary); border-color: var(--lk-primary); color: #fff; }
+        .lk-dm-btn-primary:hover { background: var(--lk-primary-hover); color: #fff; }
+        .lk-dm-btn-danger { background: var(--lk-danger-soft); border-color: var(--lk-danger); color: var(--lk-danger-text); }
+        .lk-dm-btn-sm { padding: 0.3rem 0.6rem; font-size: 0.76rem; }
+        .lk-dm-banner {
+            background: var(--lk-success-soft); border: 1px solid var(--lk-success-text); color: var(--lk-text);
+            border-radius: 0.75rem; padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.5rem;
+        }
+        .lk-dm-table-wrap { width: 100%; overflow-x: auto; }
+        .lk-dm-table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+        .lk-dm-table th, .lk-dm-table td {
+            padding: 0.6rem 0.65rem; border-bottom: 1px solid var(--lk-border-subtle); text-align: left; vertical-align: top;
+        }
+        .lk-dm-table th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--lk-text-muted); background: var(--lk-surface-alt); }
+        .lk-dm-badge {
+            display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem;
+            border-radius: 9999px; font-size: 0.72rem; font-weight: 700; white-space: nowrap;
+        }
+        .lk-dm-badge-success { background: var(--lk-success-soft); color: var(--lk-success-text); }
+        .lk-dm-badge-info { background: var(--lk-info-soft); color: var(--lk-info-text); }
+        .lk-dm-badge-amber { background: var(--lk-primary-soft); color: var(--lk-primary-text); }
+        .lk-dm-badge-danger { background: var(--lk-danger-soft); color: var(--lk-danger-text); }
+        .lk-dm-badge-muted { background: var(--lk-surface-alt); color: var(--lk-text-muted); border: 1px solid var(--lk-border-subtle); }
+        .lk-dm-code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem;
+            background: var(--lk-code-bg); padding: 0.12rem 0.4rem; border-radius: 0.3rem; word-break: break-all;
+        }
+        .lk-dm-modal-backdrop {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 60;
+            display: flex; align-items: center; justify-content: center; padding: 1rem;
+        }
+        .lk-dm-modal {
+            background: var(--lk-surface); color: var(--lk-text); border: 1px solid var(--lk-border);
+            border-radius: 0.85rem; width: 100%; max-width: 760px; max-height: 88vh; overflow-y: auto;
+            padding: 1.15rem 1.25rem; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+        }
+        .lk-dm-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.8rem; }
+        .lk-dm-field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; }
+        .lk-dm-field > span { font-weight: 600; color: var(--lk-text); }
+        .lk-dm-err { color: var(--lk-danger-text); font-size: 0.76rem; }
+        .lk-dm-progress { height: 0.65rem; border-radius: 9999px; background: var(--lk-surface-alt); overflow: hidden; display: flex; border: 1px solid var(--lk-border-subtle); }
+        .lk-dm-progress-active { background: var(--lk-success-text); }
+        .lk-dm-progress-idle { background: var(--lk-primary); }
+    </style>
+
+    <div class="lk-dm-wrap">
+        {{-- Top Bar Tabs --}}
+        <div class="lk-dm-topbar">
+            <div class="lk-dm-tabs" role="tablist">
+                <button
+                    type="button"
+                    wire:click="setTab('{{ DeviceMonitor::TAB_DEVICES }}')"
+                    class="lk-dm-tab {{ $activeTab === DeviceMonitor::TAB_DEVICES ? 'is-active' : '' }}"
+                >
+                    Perangkat &amp; Pairing ({{ $kpi['total'] }})
+                </button>
+                <button
+                    type="button"
+                    wire:click="setTab('{{ DeviceMonitor::TAB_SESSIONS }}')"
+                    class="lk-dm-tab {{ $activeTab === DeviceMonitor::TAB_SESSIONS ? 'is-active' : '' }}"
+                >
+                    Riwayat Pemakaian
+                </button>
+                <button
+                    type="button"
+                    wire:click="setTab('{{ DeviceMonitor::TAB_SETTINGS }}')"
+                    class="lk-dm-tab {{ $activeTab === DeviceMonitor::TAB_SETTINGS ? 'is-active' : '' }}"
+                >
+                    Rilis &amp; Pengaturan
+                </button>
+            </div>
+
+            @if ($activeTab === DeviceMonitor::TAB_DEVICES)
+                <button type="button" wire:click="openRegisterModal" class="lk-dm-btn lk-dm-btn-primary">
+                    + Daftarkan PC / Laptop
+                </button>
+            @endif
+        </div>
+
+        {{-- One-Time Ready Package Banner --}}
+        @if ($readyPackage)
+            <div class="lk-dm-banner">
+                <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.65rem;">
+                    <div>
+                        <strong>Paket Siap Pasang Siap Diunduh — {{ $readyPackage['asset_qr'] }} ({{ $readyPackage['asset_name'] }})</strong>
+                        <div class="lk-dm-sub" style="color:var(--lk-text);">
+                            Tautan paket ZIP hanya berlaku <strong>1× unduh</strong> hingga pukul <strong>{{ $readyPackage['expires_at'] }}</strong>. Token perangkat hanya ditampilkan sekali di sini:
+                        </div>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                        <a href="{{ $readyPackage['download_url'] }}" class="lk-dm-btn lk-dm-btn-primary">
+                            📦 Download Paket Siap Pasang (.zip)
+                        </a>
+                        <button type="button" wire:click="dismissReadyPackage" class="lk-dm-btn">Tutup</button>
+                    </div>
+                </div>
+                <div>
+                    <code class="lk-dm-code">{{ $readyPackage['plain_token'] }}</code>
+                </div>
+            </div>
+        @endif
+
+        {{-- ============================================================= --}}
+        {{-- TAB 1: PERANGKAT & PAIRING                                    --}}
+        {{-- ============================================================= --}}
+        @if ($activeTab === DeviceMonitor::TAB_DEVICES)
+            <div class="lk-dm-kpi-grid">
+                <div class="lk-dm-kpi">
+                    <div class="lk-dm-kpi-label">Total Terdaftar</div>
+                    <div class="lk-dm-kpi-val">{{ number_format($kpi['total']) }}</div>
+                </div>
+                <div class="lk-dm-kpi">
+                    <div class="lk-dm-kpi-label">Aktif Dipakai (24 Jam)</div>
+                    <div class="lk-dm-kpi-val is-success">{{ number_format($kpi['active']) }}</div>
+                </div>
+                <div class="lk-dm-kpi">
+                    <div class="lk-dm-kpi-label">Offline / Idle</div>
+                    <div class="lk-dm-kpi-val">{{ number_format($kpi['offline']) }}</div>
+                </div>
+                <div class="lk-dm-kpi">
+                    <div class="lk-dm-kpi-label">⚠️ Alert Hardware</div>
+                    <div class="lk-dm-kpi-val {{ $kpi['alert'] > 0 ? 'is-danger' : '' }}">{{ number_format($kpi['alert']) }}</div>
+                </div>
+            </div>
+
+            <div class="lk-dm-card">
+                <div class="lk-dm-filters">
+                    <select wire:model.live="deviceLocationId" class="lk-dm-select">
+                        <option value="">Semua Ruangan</option>
+                        @foreach ($locations as $loc)
+                            <option value="{{ $loc->id }}">{{ $loc->label }}</option>
+                        @endforeach
+                    </select>
+
+                    <input
+                        type="text"
+                        wire:model.live.debounce.300ms="deviceSearch"
+                        placeholder="Cari QR / Nama Alat / Hostname / IP / MAC..."
+                        class="lk-dm-input"
+                        style="min-width:260px;flex:1;"
+                    />
+
+                    <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.83rem;cursor:pointer;">
+                        <input type="checkbox" wire:model.live="deviceAlertOnly" />
+                        <span>Hanya Alert Hardware</span>
+                    </label>
+                </div>
+
+                @if ($devices->isEmpty())
+                    <p class="lk-dm-sub">Belum ada PC/Laptop terdaftar yang cocok dengan filter saat ini.</p>
+                @else
+                    <div class="lk-dm-table-wrap">
+                        <table class="lk-dm-table">
+                            <thead>
+                                <tr>
+                                    <th>Unit &amp; Ruangan</th>
+                                    <th>Identitas Windows / Jaringan</th>
+                                    <th>Status &amp; Terakhir Sync</th>
+                                    <th>Policy Efektif</th>
+                                    <th>Kesehatan Hardware</th>
+                                    <th>Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($devices as $dc)
+                                    @php
+                                        $isInUse = in_array((int) $dc->id, $activeClientIds, true);
+                                        $effLevel = $dc->effectiveTrackingLevel();
+                                        $effDdmm = $dc->effectiveRequireDdmm();
+                                    @endphp
+                                    <tr>
+                                        <td>
+                                            <div><code class="lk-dm-code">{{ $dc->assetItem?->nomor_seri_atau_qr ?? '-' }}</code></div>
+                                            <div style="font-weight:700;margin-top:0.2rem;">{{ $dc->assetItem?->asset?->nama_alat ?? 'Unit Inventaris' }}</div>
+                                            <div class="lk-dm-sub">
+                                                {{ $dc->assetItem?->location?->label ?? '-' }}
+                                                @if ($dc->assetItem?->storage_spot)
+                                                    · {{ $dc->assetItem->storage_spot }}
+                                                @endif
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div style="font-weight:600;">{{ $dc->hostname ?: 'Belum terhubung' }}</div>
+                                            <div class="lk-dm-sub">{{ $dc->os_version ?: '—' }}</div>
+                                            <div class="lk-dm-sub">
+                                                IP: <code>{{ $dc->last_ip ?: '-' }}</code>
+                                                @if ($dc->last_mac)
+                                                    · MAC: <code>{{ $dc->last_mac }}</code>
+                                                @endif
+                                            </div>
+                                            @if ($dc->agent_version)
+                                                <div class="lk-dm-sub">Agent v{{ $dc->agent_version }}</div>
+                                            @endif
+                                        </td>
+                                        <td>
+                                            @if (! $dc->is_active)
+                                                <span class="lk-dm-badge lk-dm-badge-danger">Nonaktif</span>
+                                            @elseif ($isInUse)
+                                                <span class="lk-dm-badge lk-dm-badge-success">Sedang Dipakai</span>
+                                            @elseif ($dc->last_seen_at && $dc->last_seen_at->gt(now()->subMinutes(15)))
+                                                <span class="lk-dm-badge lk-dm-badge-info">Online / Idle</span>
+                                            @else
+                                                <span class="lk-dm-badge lk-dm-badge-muted">Offline</span>
+                                            @endif
+                                            <div class="lk-dm-sub" style="margin-top:0.25rem;">
+                                                {{ $dc->last_seen_at ? $dc->last_seen_at->diffForHumans() : 'Belum pernah sync' }}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
+                                                <span class="lk-dm-badge lk-dm-badge-info">
+                                                    Lv {{ $effLevel }}{{ $dc->tracking_level_override !== null ? ' (Override)' : '' }}
+                                                </span>
+                                                <span class="lk-dm-badge {{ $effDdmm ? 'lk-dm-badge-amber' : 'lk-dm-badge-muted' }}">
+                                                    DDMM {{ $effDdmm ? 'ON' : 'OFF' }}
+                                                </span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            @if (filled($dc->hardware_alert))
+                                                <span class="lk-dm-badge lk-dm-badge-danger">⚠️ Alert</span>
+                                                <div class="lk-dm-sub" style="color:var(--lk-danger-text);margin-top:0.2rem;">
+                                                    {{ $dc->hardware_alert }}
+                                                </div>
+                                            @elseif (is_array($dc->hardware_current) && $dc->hardware_current !== [])
+                                                <span class="lk-dm-badge lk-dm-badge-success">Normal</span>
+                                                <div class="lk-dm-sub" style="margin-top:0.2rem;">
+                                                    @if (isset($dc->hardware_current['ram_gb']))
+                                                        RAM {{ $dc->hardware_current['ram_gb'] }} GB
+                                                    @endif
+                                                    @if (isset($dc->hardware_current['disk_free_percent']))
+                                                        · Disk bebas {{ $dc->hardware_current['disk_free_percent'] }}%
+                                                    @endif
+                                                </div>
+                                            @else
+                                                <span class="lk-dm-sub">Belum ada telemetry</span>
+                                            @endif
+                                        </td>
+                                        <td>
+                                            <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+                                                @if ($canManageSensitive)
+                                                    <button
+                                                        type="button"
+                                                        wire:click="rotateAndPreparePackage({{ $dc->id }})"
+                                                        wire:confirm="Rotasi token akan mencabut token lama perangkat ini dan menyiapkan Paket ZIP baru. Lanjutkan?"
+                                                        class="lk-dm-btn lk-dm-btn-sm lk-dm-btn-primary"
+                                                    >
+                                                        📦 Siapkan Paket
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        wire:click="openEditOverrideModal({{ $dc->id }})"
+                                                        class="lk-dm-btn lk-dm-btn-sm"
+                                                    >
+                                                        Edit Override
+                                                    </button>
+                                                @endif
+
+                                                @if (filled($dc->hardware_alert) || ! empty($dc->hardware_current))
+                                                    <button
+                                                        type="button"
+                                                        wire:click="resetHardwareBaseline({{ $dc->id }})"
+                                                        class="lk-dm-btn lk-dm-btn-sm"
+                                                    >
+                                                        Reset Baseline
+                                                    </button>
+                                                @endif
+
+                                                @if ($canManageSensitive)
+                                                    <button
+                                                        type="button"
+                                                        wire:click="deleteDevicePairing({{ $dc->id }})"
+                                                        wire:confirm="Hapus pairing perangkat ini? Token perangkat akan dicabut permanen."
+                                                        class="lk-dm-btn lk-dm-btn-sm lk-dm-btn-danger"
+                                                    >
+                                                        Hapus
+                                                    </button>
+                                                @endif
+                                            </div>
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </div>
+        @endif
+
+        {{-- ============================================================= --}}
+        {{-- TAB 2: RIWAYAT PEMAKAIAN                                      --}}
+        {{-- ============================================================= --}}
+        @if ($activeTab === DeviceMonitor::TAB_SESSIONS)
+            <div class="lk-dm-card">
+                <div class="lk-dm-filters">
+                    <label class="lk-dm-field">
+                        <span>Dari Tanggal</span>
+                        <input type="date" wire:model.live="sessionDateFrom" class="lk-dm-input" />
+                    </label>
+                    <label class="lk-dm-field">
+                        <span>Sampai</span>
+                        <input type="date" wire:model.live="sessionDateTo" class="lk-dm-input" />
+                    </label>
+                    <label class="lk-dm-field">
+                        <span>Ruangan</span>
+                        <select wire:model.live="sessionLocationId" class="lk-dm-select">
+                            <option value="">Semua Ruangan</option>
+                            @foreach ($locations as $loc)
+                                <option value="{{ $loc->id }}">{{ $loc->label }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label class="lk-dm-field">
+                        <span>Perangkat</span>
+                        <select wire:model.live="sessionDeviceClientId" class="lk-dm-select" style="max-width:220px;">
+                            <option value="">Semua Perangkat</option>
+                            @foreach ($allDeviceOptions as $dcId => $dcLabel)
+                                <option value="{{ $dcId }}">{{ $dcLabel }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label class="lk-dm-field">
+                        <span>Kelas / Grup</span>
+                        <select wire:model.live="sessionBorrowerGroup" class="lk-dm-select">
+                            <option value="">Semua Grup</option>
+                            @foreach ($groupOptions as $grp)
+                                <option value="{{ $grp }}">{{ $grp }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label class="lk-dm-field" style="flex:1;min-width:190px;">
+                        <span>Cari Nama / NIS / Keperluan</span>
+                        <input type="text" wire:model.live.debounce.300ms="sessionSearch" placeholder="Nama, NIS/NIP, mapel..." class="lk-dm-input" />
+                    </label>
+                </div>
+
+                @if (! $sessions || $sessions->isEmpty())
+                    <p class="lk-dm-sub">Belum ada riwayat pemakaian perangkat pada rentang &amp; filter tersebut.</p>
+                @else
+                    <div class="lk-dm-table-wrap">
+                        <table class="lk-dm-table">
+                            <thead>
+                                <tr>
+                                    <th>Waktu</th>
+                                    <th>Perangkat</th>
+                                    <th>Pengguna</th>
+                                    <th>Keperluan</th>
+                                    <th>Durasi</th>
+                                    <th>Level / Sumber</th>
+                                    <th>Status Selesai</th>
+                                    <th>Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($sessions as $s)
+                                    <tr>
+                                        <td>
+                                            <div style="font-weight:600;">{{ $s->started_at?->format('d M Y H:i') ?? '-' }}</div>
+                                            <div class="lk-dm-sub">
+                                                s/d {{ $s->ended_at ? $s->ended_at->format('H:i') : 'Aktif' }}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <code class="lk-dm-code">{{ $s->assetItem?->nomor_seri_atau_qr ?? '-' }}</code>
+                                            <div class="lk-dm-sub">{{ $s->assetItem?->asset?->nama_alat ?? '-' }}</div>
+                                        </td>
+                                        <td>
+                                            <div style="font-weight:600;">{{ $s->borrower_name }}</div>
+                                            <div class="lk-dm-sub">
+                                                {{ $s->borrower_code ?: '-' }}
+                                                @if ($s->borrower_group)
+                                                    · {{ $s->borrower_group }}
+                                                @endif
+                                            </div>
+                                        </td>
+                                        <td>{{ $s->purpose ?: '—' }}</td>
+                                        <td>
+                                            <strong>{{ $s->duration_minutes }} mnt</strong>
+                                            @if ($s->tracking_level >= 2)
+                                                <div class="lk-dm-sub">Aktif {{ $s->active_minutes }}m · Idle {{ $s->idle_minutes }}m</div>
+                                            @endif
+                                        </td>
+                                        <td>
+                                            <span class="lk-dm-badge lk-dm-badge-info">Lv {{ $s->tracking_level }}</span>
+                                            <div class="lk-dm-sub" style="margin-top:0.2rem;">{{ $s->sync_source }}</div>
+                                        </td>
+                                        <td>
+                                            <span class="lk-dm-badge {{ $s->end_reason === 'active' ? 'lk-dm-badge-success' : ($s->end_reason === 'unclean_recovery' ? 'lk-dm-badge-amber' : 'lk-dm-badge-muted') }}">
+                                                {{ $s->end_reason }}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <button type="button" wire:click="openSessionDetail({{ $s->id }})" class="lk-dm-btn lk-dm-btn-sm">
+                                                Detail
+                                            </button>
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div style="margin-top:0.85rem;">
+                        {{ $sessions->links() }}
+                    </div>
+                @endif
+            </div>
+        @endif
+
+        {{-- ============================================================= --}}
+        {{-- TAB 3: RILIS & PENGATURAN                                     --}}
+        {{-- ============================================================= --}}
+        @if ($activeTab === DeviceMonitor::TAB_SETTINGS)
+            {{-- Blok 1: Unduh Agent (Superadmin, KKK, & Toolman) --}}
+            <div class="lk-dm-card">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">Unduh LATEKAJE Lab Agent (Windows 10/11)</h3>
+                        <p class="lk-dm-sub">Untuk update versi .exe di PC/Laptop yang sudah terpasang tanpa menimpa <code>config.json</code>.</p>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                        @if ($currentRelease && $currentRelease['exists'])
+                            <a href="{{ route('files.agent.download') }}" class="lk-dm-btn lk-dm-btn-primary">
+                                ⬇ Download LATEKAJE-Agent.exe (v{{ $currentRelease['version'] }})
+                            </a>
+                        @endif
+                        <a href="{{ route('files.agent.install-script') }}" class="lk-dm-btn">
+                            ⬇ Download install-agent.ps1
+                        </a>
+                    </div>
+                </div>
+
+                @if ($currentRelease && $currentRelease['exists'])
+                    <div class="lk-dm-form-grid">
+                        <div>
+                            <div class="lk-dm-sub">Versi Aktif</div>
+                            <strong>v{{ $currentRelease['version'] }} ({{ $currentRelease['filename'] }})</strong>
+                        </div>
+                        <div>
+                            <div class="lk-dm-sub">Ukuran File</div>
+                            <strong>{{ DeviceAgentReleaseService::formatBytes((int) $currentRelease['size']) }}</strong>
+                        </div>
+                        <div>
+                            <div class="lk-dm-sub">Diunggah Pada</div>
+                            <strong>{{ $currentRelease['uploaded_at'] ?: '-' }}</strong>
+                        </div>
+                        <div>
+                            <div class="lk-dm-sub">SHA-256</div>
+                            <code class="lk-dm-code">{{ $currentRelease['sha256'] }}</code>
+                        </div>
+                    </div>
+                    @if ($currentRelease['changelog'] !== '')
+                        <div style="margin-top:0.75rem;">
+                            <div class="lk-dm-sub">Catatan Rilis (Changelog)</div>
+                            <div style="white-space:pre-line;font-size:0.84rem;margin-top:0.2rem;">{{ $currentRelease['changelog'] }}</div>
+                        </div>
+                    @endif
+                @else
+                    <p class="lk-dm-sub">Belum ada rilis <code>LATEKAJE-Agent.exe</code> yang diunggah. Anda tetap dapat mengunduh <code>install-agent.ps1</code> dan paket konfigurasi ZIP dari Tab 1.</p>
+                @endif
+            </div>
+
+            {{-- Blok 2: Upload Rilis .exe Baru (Khusus Superadmin & KKK) --}}
+            @if ($canManageSensitive)
+                <div class="lk-dm-card">
+                    <div class="lk-dm-card-head">
+                        <div>
+                            <h3 class="lk-dm-title">Kelola Rilis Binary (.exe) — Privat</h3>
+                            <p class="lk-dm-sub">File disimpan di penyimpanan privat server (maks 80 MB, divalidasi header biner PE <code>MZ</code>).</p>
+                        </div>
+                        @if ($currentRelease && $currentRelease['exists'])
+                            <button
+                                type="button"
+                                wire:click="deleteRelease"
+                                wire:confirm="Hapus file rilis LATEKAJE-Agent.exe aktif dari server?"
+                                class="lk-dm-btn lk-dm-btn-danger lk-dm-btn-sm"
+                            >
+                                Hapus Rilis Aktif
+                            </button>
+                        @endif
+                    </div>
+
+                    <form wire:submit="uploadRelease" style="display:flex;flex-direction:column;gap:0.8rem;">
+                        <div class="lk-dm-form-grid">
+                            <label class="lk-dm-field">
+                                <span>File LATEKAJE-Agent.exe</span>
+                                <input type="file" wire:model="releaseFile" accept=".exe" class="lk-dm-input" />
+                                @error('releaseFile') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+                            <label class="lk-dm-field">
+                                <span>Nomor Versi</span>
+                                <input type="text" wire:model="releaseVersion" placeholder="contoh: 1.0.0" class="lk-dm-input" />
+                                @error('releaseVersion') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+                        </div>
+
+                        <label class="lk-dm-field">
+                            <span>Catatan Rilis / Changelog (Opsional)</span>
+                            <textarea wire:model="releaseChangelog" rows="2" placeholder="Perubahan pada rilis ini..." class="lk-dm-textarea"></textarea>
+                            @error('releaseChangelog') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+
+                        <div>
+                            <button type="submit" class="lk-dm-btn lk-dm-btn-primary">
+                                Unggah Rilis .exe
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                {{-- Blok 3: Pengaturan Global Agent (Khusus Superadmin & KKK) --}}
+                <div class="lk-dm-card">
+                    <div class="lk-dm-card-head">
+                        <div>
+                            <h3 class="lk-dm-title">Pengaturan Global LATEKAJE Lab Agent</h3>
+                            <p class="lk-dm-sub">Berlaku otomatis untuk semua perangkat yang tidak memiliki override khusus di Tab 1.</p>
+                        </div>
+                    </div>
+
+                    <form wire:submit="saveGlobalSettings" style="display:flex;flex-direction:column;gap:0.85rem;">
+                        <div class="lk-dm-form-grid">
+                            <label class="lk-dm-field">
+                                <span>Level Tracking Default (0–3)</span>
+                                <select wire:model="settingDefaultLevel" class="lk-dm-select">
+                                    @foreach ($levelOptions as $lvlVal => $lvlLabel)
+                                        <option value="{{ $lvlVal }}">{{ $lvlLabel }}</option>
+                                    @endforeach
+                                </select>
+                                @error('settingDefaultLevel') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Interval Sinkronisasi (60–1800 detik)</span>
+                                <input type="number" min="60" max="1800" wire:model="settingSyncIntervalSec" class="lk-dm-input" />
+                                @error('settingSyncIntervalSec') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Retensi Detail Log (30–730 hari)</span>
+                                <input type="number" min="30" max="730" wire:model="settingRetentionDays" class="lk-dm-input" />
+                                @error('settingRetentionDays') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>PIN Mode Teknisi Baru (Opsional)</span>
+                                <input
+                                    type="password"
+                                    wire:model="settingTechnicianPin"
+                                    placeholder="{{ $hasTechnicianPin ? 'Kosongkan untuk mempertahankan PIN saat ini' : 'Isi 4-32 karakter' }}"
+                                    autocomplete="new-password"
+                                    class="lk-dm-input"
+                                />
+                                @error('settingTechnicianPin') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+                        </div>
+
+                        <div style="display:flex;flex-wrap:wrap;gap:1.2rem;">
+                            <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.85rem;cursor:pointer;">
+                                <input type="checkbox" wire:model="settingRequireDdmm" />
+                                <span>Wajib Verifikasi 4 Digit Tanggal Lahir (DDMM)</span>
+                            </label>
+
+                            <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.85rem;cursor:pointer;">
+                                <input type="checkbox" wire:model="settingPopupRequired" />
+                                <span>Popup Check-in Wajib Diisi Saat Login Windows</span>
+                            </label>
+                        </div>
+
+                        <div>
+                            <button type="submit" class="lk-dm-btn lk-dm-btn-primary">
+                                Simpan Pengaturan Global
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            @endif
+        @endif
+    </div>
+
+    {{-- ============================================================= --}}
+    {{-- MODAL: DAFTARKAN PC / LAPTOP                                  --}}
+    {{-- ============================================================= --}}
+    @if ($showRegisterModal)
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeRegisterModal">
+            <div class="lk-dm-modal">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">Daftarkan PC / Laptop ke Lab Agent</h3>
+                        <p class="lk-dm-sub">Cari unit inventaris non-afkir yang belum terdaftar.</p>
+                    </div>
+                    <button type="button" wire:click="closeRegisterModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="registerDevice" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <label class="lk-dm-field">
+                        <span>Cari Unit (QR / Nama Alat / S/N Pabrik / MAC)</span>
+                        <input
+                            type="text"
+                            wire:model.live.debounce.300ms="registerUnitSearch"
+                            placeholder="Ketik kode QR atau nama PC/Laptop..."
+                            class="lk-dm-input"
+                        />
+                    </label>
+
+                    <label class="lk-dm-field">
+                        <span>Pilih Unit PC / Laptop</span>
+                        <select wire:model="registerAssetItemId" class="lk-dm-select" size="6">
+                            <option value="">-- Pilih Unit --</option>
+                            @foreach ($registerUnitOptions as $itemId => $itemLabel)
+                                <option value="{{ $itemId }}">{{ $itemLabel }}</option>
+                            @endforeach
+                        </select>
+                        @error('registerAssetItemId') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </label>
+
+                    @if ($canManageSensitive)
+                        <div class="lk-dm-form-grid">
+                            <label class="lk-dm-field">
+                                <span>Override Level Tracking (Opsional)</span>
+                                <select wire:model="registerLevelOverride" class="lk-dm-select">
+                                    <option value="">Ikuti Pengaturan Global</option>
+                                    @foreach ($levelOptions as $lvlVal => $lvlLabel)
+                                        <option value="{{ $lvlVal }}">{{ $lvlLabel }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Override Verifikasi DDMM (Opsional)</span>
+                                <select wire:model="registerDdmmOverride" class="lk-dm-select">
+                                    <option value="">Ikuti Pengaturan Global</option>
+                                    <option value="1">Wajib DDMM (ON)</option>
+                                    <option value="0">Tanpa DDMM (OFF)</option>
+                                </select>
+                            </label>
+                        </div>
+                    @endif
+
+                    <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+                        <button type="button" wire:click="closeRegisterModal" class="lk-dm-btn">Batal</button>
+                        <button type="submit" class="lk-dm-btn lk-dm-btn-primary">Simpan &amp; Siapkan Paket ZIP</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
+    {{-- MODAL: EDIT OVERRIDE PERANGKAT (KKK & SUPER ADMIN)            --}}
+    {{-- ============================================================= --}}
+    @if ($showEditModal && $canManageSensitive)
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeEditOverrideModal">
+            <div class="lk-dm-modal" style="max-width:520px;">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">Edit Override Perangkat</h3>
+                        <p class="lk-dm-sub">{{ $editClientLabel }}</p>
+                    </div>
+                    <button type="button" wire:click="closeEditOverrideModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="saveDeviceOverride" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <label class="lk-dm-field">
+                        <span>Override Level Tracking</span>
+                        <select wire:model="editLevelOverride" class="lk-dm-select">
+                            <option value="">Ikuti Pengaturan Global</option>
+                            @foreach ($levelOptions as $lvlVal => $lvlLabel)
+                                <option value="{{ $lvlVal }}">{{ $lvlLabel }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+
+                    <label class="lk-dm-field">
+                        <span>Override Verifikasi DDMM</span>
+                        <select wire:model="editDdmmOverride" class="lk-dm-select">
+                            <option value="">Ikuti Pengaturan Global</option>
+                            <option value="1">Wajib DDMM (ON)</option>
+                            <option value="0">Tanpa DDMM (OFF)</option>
+                        </select>
+                    </label>
+
+                    <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.85rem;cursor:pointer;">
+                        <input type="checkbox" wire:model="editIsActive" />
+                        <span>Perangkat Aktif (izinkan token melakukan sinkronisasi)</span>
+                    </label>
+
+                    <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+                        <button type="button" wire:click="closeEditOverrideModal" class="lk-dm-btn">Batal</button>
+                        <button type="submit" class="lk-dm-btn lk-dm-btn-primary">Simpan Perubahan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
+    {{-- MODAL: DETAIL SESI PEMAKAIAN                                  --}}
+    {{-- ============================================================= --}}
+    @if ($detailSession)
+        @php
+            $totalMin = max(1, (int) $detailSession->active_minutes + (int) $detailSession->idle_minutes);
+            $activePct = round(((int) $detailSession->active_minutes / $totalMin) * 100);
+            $idlePct = 100 - $activePct;
+        @endphp
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeSessionDetail">
+            <div class="lk-dm-modal">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">Detail Sesi Pemakaian — {{ $detailSession->borrower_name }}</h3>
+                        <p class="lk-dm-sub">
+                            {{ $detailSession->assetItem?->nomor_seri_atau_qr ?? '-' }} ·
+                            {{ $detailSession->assetItem?->asset?->nama_alat ?? '-' }} ·
+                            {{ $detailSession->started_at?->format('d M Y H:i') }} s/d {{ $detailSession->ended_at?->format('H:i') ?? 'Aktif' }}
+                        </p>
+                    </div>
+                    <button type="button" wire:click="closeSessionDetail" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <div class="lk-dm-form-grid" style="margin-bottom:0.9rem;">
+                    <div>
+                        <div class="lk-dm-sub">Pengguna &amp; Grup</div>
+                        <strong>{{ $detailSession->borrower_name }}</strong>
+                        <div class="lk-dm-sub">{{ $detailSession->borrower_code ?: '-' }} · {{ $detailSession->borrower_group ?: '-' }}</div>
+                    </div>
+                    <div>
+                        <div class="lk-dm-sub">Keperluan</div>
+                        <strong>{{ $detailSession->purpose ?: '—' }}</strong>
+                    </div>
+                    <div>
+                        <div class="lk-dm-sub">Durasi &amp; Level</div>
+                        <strong>{{ $detailSession->duration_minutes }} menit (Lv {{ $detailSession->tracking_level }})</strong>
+                        <div class="lk-dm-sub">Sumber: {{ $detailSession->sync_source }} · Alasan: {{ $detailSession->end_reason }}</div>
+                    </div>
+                </div>
+
+                {{-- Aktif vs Idle Bar (Lv 2+) --}}
+                @if ($detailSession->tracking_level >= 2)
+                    <div style="margin-bottom:0.9rem;">
+                        <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:0.25rem;">
+                            <span>Aktif: <strong>{{ $detailSession->active_minutes }} mnt ({{ $activePct }}%)</strong></span>
+                            <span>Idle: <strong>{{ $detailSession->idle_minutes }} mnt ({{ $idlePct }}%)</strong></span>
+                        </div>
+                        <div class="lk-dm-progress">
+                            <div class="lk-dm-progress-active" style="width:{{ $activePct }}%;"></div>
+                            <div class="lk-dm-progress-idle" style="width:{{ $idlePct }}%;"></div>
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Ringkasan Aplikasi (Lv 1+) --}}
+                @if (! empty($detailSession->app_summary))
+                    <div style="margin-bottom:0.9rem;">
+                        <h4 class="lk-dm-title" style="font-size:0.88rem;margin-bottom:0.4rem;">Ringkasan Aplikasi (Lv 1+)</h4>
+                        <div class="lk-dm-table-wrap">
+                            <table class="lk-dm-table">
+                                <thead><tr><th>Aplikasi</th><th>Durasi</th></tr></thead>
+                                <tbody>
+                                    @foreach ($detailSession->app_summary as $app)
+                                        <tr>
+                                            <td><code class="lk-dm-code">{{ $app['app'] ?? '-' }}</code></td>
+                                            <td>{{ $app['minutes'] ?? 0 }} menit</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Timeline Judul Jendela (Lv 2+) --}}
+                @if (! empty($detailSession->timeline))
+                    <div style="margin-bottom:0.9rem;">
+                        <h4 class="lk-dm-title" style="font-size:0.88rem;margin-bottom:0.4rem;">Timeline Kronologis Jendela Aktif (Lv 2+)</h4>
+                        <div class="lk-dm-table-wrap">
+                            <table class="lk-dm-table">
+                                <thead><tr><th>Waktu</th><th>Aplikasi</th><th>Judul Jendela</th></tr></thead>
+                                <tbody>
+                                    @foreach ($detailSession->timeline as $tl)
+                                        <tr>
+                                            <td style="white-space:nowrap;">{{ $tl['start'] ?? '' }}–{{ $tl['end'] ?? '' }}</td>
+                                            <td><code class="lk-dm-code">{{ $tl['app'] ?? '-' }}</code></td>
+                                            <td>{{ $tl['title'] ?? '-' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Event USB (Lv 2+) --}}
+                @if (! empty($detailSession->usb_events))
+                    <div style="margin-bottom:0.9rem;">
+                        <h4 class="lk-dm-title" style="font-size:0.88rem;margin-bottom:0.4rem;">Event Perangkat USB (Lv 2+)</h4>
+                        <div class="lk-dm-table-wrap">
+                            <table class="lk-dm-table">
+                                <thead><tr><th>Waktu</th><th>Aksi</th><th>Label Perangkat</th></tr></thead>
+                                <tbody>
+                                    @foreach ($detailSession->usb_events as $usb)
+                                        <tr>
+                                            <td>{{ $usb['at'] ?? '-' }}</td>
+                                            <td><span class="lk-dm-badge lk-dm-badge-amber">{{ $usb['action'] ?? '-' }}</span></td>
+                                            <td>{{ $usb['label'] ?? '-' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Daftar Domain Aktif (Lv 3) --}}
+                @if (! empty($detailSession->domains))
+                    <div style="margin-bottom:0.9rem;">
+                        <h4 class="lk-dm-title" style="font-size:0.88rem;margin-bottom:0.4rem;">Daftar Domain Website Aktif (Lv 3)</h4>
+                        <div class="lk-dm-table-wrap">
+                            <table class="lk-dm-table">
+                                <thead><tr><th>Domain</th><th>Durasi</th><th>Kunjungan</th></tr></thead>
+                                <tbody>
+                                    @foreach ($detailSession->domains as $dom)
+                                        <tr>
+                                            <td><code class="lk-dm-code">{{ $dom['domain'] ?? '-' }}</code></td>
+                                            <td>{{ $dom['minutes'] ?? 0 }} menit</td>
+                                            <td>{{ $dom['visits'] ?? 0 }}×</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Telemetry Snapshot --}}
+                @if (! empty($detailSession->telemetry_snapshot))
+                    <div>
+                        <h4 class="lk-dm-title" style="font-size:0.88rem;margin-bottom:0.4rem;">Snapshot Hardware &amp; Baterai</h4>
+                        <div class="lk-dm-form-grid">
+                            @foreach ($detailSession->telemetry_snapshot as $tk => $tv)
+                                <div>
+                                    <div class="lk-dm-sub">{{ $tk }}</div>
+                                    <strong>{{ is_bool($tv) ? ($tv ? 'Ya' : 'Tidak') : (string) $tv }}</strong>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
+            </div>
+        </div>
+    @endif
+</x-filament-panels::page>

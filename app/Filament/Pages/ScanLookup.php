@@ -11,9 +11,11 @@ use App\Models\Asset;
 use App\Models\AssetItem;
 use App\Models\BulkStock;
 use App\Models\DamageTicket;
+use App\Models\DeviceUsageSession;
 use App\Models\Kit;
 use App\Models\Loan;
 use App\Models\LoanItem;
+use App\Services\DeviceAgentReleaseService;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Gate;
@@ -98,6 +100,7 @@ class ScanLookup extends Page
             'installedComponents.asset',
             'kitItem.kit',
             'procurement.fundingSource',
+            'deviceClient',
         ];
 
         $unit = AssetItem::query()
@@ -278,6 +281,45 @@ class ScanLookup extends Page
 
         $components = $unit->installedComponents->map(fn (AssetItem $c): string => "{$c->nomor_seri_atau_qr} — ".($c->asset?->nama_alat ?? 'Komponen'))->all();
 
+        $deviceMonitor = null;
+        if ($isStaffOrAbove && DeviceAgentReleaseService::canAccessMonitor($user) && $unit->deviceClient) {
+            $dc = $unit->deviceClient;
+            $recentSessions = DeviceUsageSession::query()
+                ->where('device_client_id', $dc->id)
+                ->orderByDesc('started_at')
+                ->limit(5)
+                ->get()
+                ->map(fn (DeviceUsageSession $s): array => [
+                    'borrower_name' => $s->borrower_name,
+                    'borrower_group' => $s->borrower_group ?: '-',
+                    'started_at' => $s->started_at?->format('d M Y H:i') ?? '-',
+                    'duration_minutes' => (int) $s->duration_minutes,
+                    'end_reason' => $s->end_reason,
+                ])
+                ->all();
+
+            $activeSession = DeviceUsageSession::query()
+                ->where('device_client_id', $dc->id)
+                ->whereNull('ended_at')
+                ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+                ->where('started_at', '>=', now()->subHours(24))
+                ->latest('started_at')
+                ->first();
+
+            $deviceMonitor = [
+                'is_active' => (bool) $dc->is_active,
+                'in_use' => $activeSession !== null,
+                'active_user' => $activeSession
+                    ? trim($activeSession->borrower_name.($activeSession->borrower_group ? " ({$activeSession->borrower_group})" : ''))
+                    : null,
+                'last_seen_at' => $dc->last_seen_at?->format('d M Y H:i') ?? 'Belum pernah sync',
+                'hostname' => $dc->hostname,
+                'hardware_alert' => $dc->hardware_alert,
+                'recent_sessions' => $recentSessions,
+                'monitor_url' => DeviceMonitor::getUrl(['search' => $unit->nomor_seri_atau_qr]),
+            ];
+        }
+
         return [
             'kind' => 'unit',
             'kind_label' => 'Unit Fisik Satuan',
@@ -311,6 +353,7 @@ class ScanLookup extends Page
             'active_loan' => $activeLoanInfo,
             'recent_loans' => $recentLoans,
             'tickets' => $openTickets,
+            'device_monitor' => $deviceMonitor,
             'financials' => $financials,
             'batch_code' => $unit->procurement?->batch_code,
             'batch_view_url' => ($unit->procurement && $user?->can('view', $unit->procurement))

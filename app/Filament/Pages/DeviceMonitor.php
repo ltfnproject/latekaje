@@ -1,0 +1,741 @@
+<?php
+
+namespace App\Filament\Pages;
+
+use App\Models\AssetItem;
+use App\Models\DeviceClient;
+use App\Models\DeviceUsageSession;
+use App\Models\Location;
+use App\Models\Setting;
+use App\Services\ActivityLogger;
+use App\Services\DeviceAgentReleaseService;
+use App\Services\DeviceAgentService;
+use BackedEnum;
+use Carbon\Carbon;
+use Filament\Notifications\Notification;
+use Filament\Pages\Page;
+use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
+use Livewire\WithPagination;
+
+class DeviceMonitor extends Page
+{
+    use WithFileUploads;
+    use WithPagination;
+
+    public const TAB_DEVICES = 'devices';
+
+    public const TAB_SESSIONS = 'sessions';
+
+    public const TAB_SETTINGS = 'settings';
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedComputerDesktop;
+
+    protected static ?string $slug = 'device-monitor';
+
+    protected static ?int $navigationSort = 14;
+
+    protected string $view = 'filament.pages.device-monitor';
+
+    public string $activeTab = self::TAB_DEVICES;
+
+    // Tab 1: Filters
+    public string $deviceLocationId = '';
+
+    public string $deviceSearch = '';
+
+    public bool $deviceAlertOnly = false;
+
+    // Tab 1: Register Modal
+    public bool $showRegisterModal = false;
+
+    public string $registerUnitSearch = '';
+
+    public string $registerAssetItemId = '';
+
+    public string $registerLevelOverride = '';
+
+    public string $registerDdmmOverride = '';
+
+    // Tab 1: Edit Override Modal (KKK & Superadmin only)
+    public bool $showEditModal = false;
+
+    public ?int $editClientId = null;
+
+    public string $editClientLabel = '';
+
+    public string $editLevelOverride = '';
+
+    public string $editDdmmOverride = '';
+
+    public bool $editIsActive = true;
+
+    // Tab 1: One-time ready package banner
+    /** @var array<string, mixed>|null */
+    public ?array $readyPackage = null;
+
+    // Tab 2: Session Filters & Detail Modal
+    public string $sessionDateFrom = '';
+
+    public string $sessionDateTo = '';
+
+    public string $sessionLocationId = '';
+
+    public string $sessionDeviceClientId = '';
+
+    public string $sessionBorrowerGroup = '';
+
+    public string $sessionSearch = '';
+
+    public ?int $detailSessionId = null;
+
+    // Tab 3: Release Upload (KKK & Superadmin only)
+    /** @var TemporaryUploadedFile|null */
+    public $releaseFile = null;
+
+    public string $releaseVersion = '';
+
+    public string $releaseChangelog = '';
+
+    // Tab 3: Global Settings (KKK & Superadmin only)
+    public int $settingDefaultLevel = DeviceClient::LEVEL_TIMELINE;
+
+    public bool $settingRequireDdmm = false;
+
+    public bool $settingPopupRequired = true;
+
+    public int $settingSyncIntervalSec = 180;
+
+    public int $settingRetentionDays = 180;
+
+    public string $settingTechnicianPin = '';
+
+    public static function getNavigationGroup(): string|\UnitEnum|null
+    {
+        return __('common.nav_group_master');
+    }
+
+    public static function getNavigationLabel(): string
+    {
+        return 'Monitor PC & Laptop';
+    }
+
+    public function getTitle(): string|\Illuminate\Contracts\Support\Htmlable
+    {
+        return 'Monitor PC & Laptop';
+    }
+
+    public static function canAccess(): bool
+    {
+        return DeviceAgentReleaseService::canAccessMonitor(auth()->user());
+    }
+
+    public function mount(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $requestedTab = (string) request()->query('tab', self::TAB_DEVICES);
+        $this->activeTab = in_array($requestedTab, [self::TAB_DEVICES, self::TAB_SESSIONS, self::TAB_SETTINGS], true)
+            ? $requestedTab
+            : self::TAB_DEVICES;
+
+        $initialSearch = trim((string) request()->query('search', ''));
+        if ($initialSearch !== '') {
+            $this->deviceSearch = $initialSearch;
+        }
+
+        $this->sessionDateFrom = now()->subDays(7)->format('Y-m-d');
+        $this->sessionDateTo = now()->format('Y-m-d');
+
+        $this->loadGlobalSettings();
+    }
+
+    public function setTab(string $tab): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        if (in_array($tab, [self::TAB_DEVICES, self::TAB_SESSIONS, self::TAB_SETTINGS], true)) {
+            $this->activeTab = $tab;
+        }
+    }
+
+    public function updatedSessionDateFrom(): void
+    {
+        $this->resetPage('sessionsPage');
+    }
+
+    public function updatedSessionDateTo(): void
+    {
+        $this->resetPage('sessionsPage');
+    }
+
+    public function updatedSessionLocationId(): void
+    {
+        $this->resetPage('sessionsPage');
+    }
+
+    public function updatedSessionDeviceClientId(): void
+    {
+        $this->resetPage('sessionsPage');
+    }
+
+    public function updatedSessionBorrowerGroup(): void
+    {
+        $this->resetPage('sessionsPage');
+    }
+
+    public function updatedSessionSearch(): void
+    {
+        $this->resetPage('sessionsPage');
+    }
+
+    public function openRegisterModal(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->registerUnitSearch = '';
+        $this->registerAssetItemId = '';
+        $this->registerLevelOverride = '';
+        $this->registerDdmmOverride = '';
+        $this->showRegisterModal = true;
+    }
+
+    public function closeRegisterModal(): void
+    {
+        $this->showRegisterModal = false;
+    }
+
+    public function registerDevice(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor($user), 403);
+
+        $this->validate([
+            'registerAssetItemId' => ['required', 'integer', 'exists:asset_items,id'],
+            'registerLevelOverride' => ['nullable', 'in:,0,1,2,3'],
+            'registerDdmmOverride' => ['nullable', 'in:,0,1'],
+        ], [
+            'registerAssetItemId.required' => 'Pilih unit PC atau Laptop terlebih dahulu.',
+        ]);
+
+        $item = AssetItem::query()->with('asset')->findOrFail((int) $this->registerAssetItemId);
+
+        if (DeviceClient::query()->where('asset_item_id', $item->id)->exists()) {
+            throw ValidationException::withMessages([
+                'registerAssetItemId' => 'Unit ini sudah terdaftar di Monitor PC & Laptop.',
+            ]);
+        }
+
+        // Override per-PC hanya untuk KKK & Super Admin; Toolman mengikuti policy global
+        $canManage = DeviceAgentReleaseService::canManageSensitive($user);
+        $levelOverride = ($canManage && $this->registerLevelOverride !== '')
+            ? (int) $this->registerLevelOverride
+            : null;
+        $ddmmOverride = ($canManage && $this->registerDdmmOverride !== '')
+            ? ($this->registerDdmmOverride === '1')
+            : null;
+
+        $paired = DeviceAgentService::registerOrPair($item, $levelOverride, $ddmmOverride);
+        /** @var DeviceClient $client */
+        $client = $paired['client'];
+        $plainToken = $paired['plain_token'];
+
+        $downloadKey = DeviceAgentReleaseService::createOneTimeDownloadKey($client, $plainToken, (int) $user->id);
+
+        $this->readyPackage = [
+            'client_id' => $client->id,
+            'asset_qr' => $item->nomor_seri_atau_qr,
+            'asset_name' => $item->asset?->nama_alat ?? 'PC / Laptop',
+            'plain_token' => $plainToken,
+            'download_url' => route('files.agent.package', ['deviceClient' => $client->id, 'key' => $downloadKey]),
+            'expires_at' => now()->addMinutes(DeviceAgentReleaseService::PACKAGE_TTL_MINUTES)->format('H:i'),
+        ];
+
+        $this->showRegisterModal = false;
+        $this->registerAssetItemId = '';
+        $this->registerUnitSearch = '';
+
+        Notification::make()
+            ->title('Perangkat Berhasil Didaftarkan')
+            ->body("Unit {$item->nomor_seri_atau_qr} siap dipasang. Unduh Paket ZIP (berlaku 10 menit, 1× unduh).")
+            ->success()
+            ->send();
+    }
+
+    public function dismissReadyPackage(): void
+    {
+        $this->readyPackage = null;
+    }
+
+    public function rotateAndPreparePackage(int $deviceClientId): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $plainToken = DeviceAgentService::rotateToken($client);
+        $downloadKey = DeviceAgentReleaseService::createOneTimeDownloadKey($client, $plainToken, (int) $user->id);
+
+        $this->readyPackage = [
+            'client_id' => $client->id,
+            'asset_qr' => $client->assetItem?->nomor_seri_atau_qr ?? "UNIT-{$client->asset_item_id}",
+            'asset_name' => $client->assetItem?->asset?->nama_alat ?? 'PC / Laptop',
+            'plain_token' => $plainToken,
+            'download_url' => route('files.agent.package', ['deviceClient' => $client->id, 'key' => $downloadKey]),
+            'expires_at' => now()->addMinutes(DeviceAgentReleaseService::PACKAGE_TTL_MINUTES)->format('H:i'),
+        ];
+
+        Notification::make()
+            ->title('Token Dirotasi & Paket ZIP Siap')
+            ->body('Token lama telah dicabut. Unduh Paket ZIP baru (berlaku 10 menit, 1× unduh).')
+            ->success()
+            ->send();
+    }
+
+    public function openEditOverrideModal(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canManageSensitive(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+
+        $this->editClientId = $client->id;
+        $this->editClientLabel = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+        $this->editLevelOverride = $client->tracking_level_override === null ? '' : (string) $client->tracking_level_override;
+        $this->editDdmmOverride = $client->require_ddmm_override === null ? '' : ($client->require_ddmm_override ? '1' : '0');
+        $this->editIsActive = (bool) $client->is_active;
+        $this->showEditModal = true;
+    }
+
+    public function closeEditOverrideModal(): void
+    {
+        $this->showEditModal = false;
+        $this->editClientId = null;
+    }
+
+    public function saveDeviceOverride(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canManageSensitive(auth()->user()), 403);
+
+        $this->validate([
+            'editLevelOverride' => ['nullable', 'in:,0,1,2,3'],
+            'editDdmmOverride' => ['nullable', 'in:,0,1'],
+            'editIsActive' => ['boolean'],
+        ]);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail((int) $this->editClientId);
+
+        $levelOverride = $this->editLevelOverride === '' ? null : (int) $this->editLevelOverride;
+        $ddmmOverride = $this->editDdmmOverride === '' ? null : ($this->editDdmmOverride === '1');
+
+        $client->update([
+            'tracking_level_override' => $levelOverride,
+            'require_ddmm_override' => $ddmmOverride,
+            'is_active' => $this->editIsActive,
+        ]);
+
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_client.override_updated',
+            "Memperbarui policy perangkat Lab Agent untuk {$label}",
+            $client,
+            [
+                'tracking_level_override' => $levelOverride,
+                'require_ddmm_override' => $ddmmOverride,
+                'is_active' => $this->editIsActive,
+            ],
+        );
+
+        $this->showEditModal = false;
+        $this->editClientId = null;
+
+        Notification::make()
+            ->title('Override Perangkat Disimpan')
+            ->success()
+            ->send();
+    }
+
+    public function toggleDeviceActive(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canManageSensitive(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $newState = ! (bool) $client->is_active;
+        $client->update(['is_active' => $newState]);
+
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+        $stateText = $newState ? 'Mengaktifkan' : 'Menonaktifkan';
+
+        ActivityLogger::log(
+            'device_client.status_toggled',
+            "{$stateText} perangkat Lab Agent {$label}",
+            $client,
+            ['is_active' => $newState],
+        );
+
+        Notification::make()
+            ->title($newState ? 'Perangkat Diaktifkan' : 'Perangkat Dinonaktifkan')
+            ->success()
+            ->send();
+    }
+
+    public function resetHardwareBaseline(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $current = is_array($client->hardware_current) ? $client->hardware_current : [];
+
+        $newBaseline = array_filter([
+            'ram_gb' => $current['ram_gb'] ?? null,
+            'disk_total_gb' => $current['disk_total_gb'] ?? null,
+            'cpu' => $current['cpu'] ?? null,
+        ], fn ($v) => $v !== null);
+
+        $client->update([
+            'hardware_baseline' => $newBaseline !== [] ? $newBaseline : $client->hardware_current,
+            'hardware_alert' => null,
+        ]);
+
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_client.baseline_reset',
+            "Mereset baseline hardware & membersihkan alert untuk {$label}",
+            $client,
+            ['asset_item_id' => $client->asset_item_id],
+        );
+
+        Notification::make()
+            ->title('Baseline Hardware Direset')
+            ->body("Snapshot hardware terbaru untuk {$label} kini menjadi baseline acuan.")
+            ->success()
+            ->send();
+    }
+
+    public function deleteDevicePairing(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canManageSensitive(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+        $meta = [
+            'asset_item_id' => $client->asset_item_id,
+            'client_uid' => $client->client_uid,
+        ];
+
+        $client->delete();
+
+        if (($this->readyPackage['client_id'] ?? null) === $deviceClientId) {
+            $this->readyPackage = null;
+        }
+
+        ActivityLogger::log(
+            'device_client.deleted',
+            "Menghapus pairing Lab Agent untuk {$label}",
+            null,
+            $meta,
+        );
+
+        Notification::make()
+            ->title('Pairing Perangkat Dihapus')
+            ->success()
+            ->send();
+    }
+
+    public function openSessionDetail(int $sessionId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+        $this->detailSessionId = $sessionId;
+    }
+
+    public function closeSessionDetail(): void
+    {
+        $this->detailSessionId = null;
+    }
+
+    public function uploadRelease(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
+
+        $this->validate([
+            'releaseFile' => ['required', 'file', 'max:81920'],
+            'releaseVersion' => ['required', 'string', 'max:32'],
+            'releaseChangelog' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'releaseFile.required' => 'Pilih file LATEKAJE-Agent.exe terlebih dahulu.',
+            'releaseFile.max' => 'Ukuran file maksimal 80 MB.',
+            'releaseVersion.required' => 'Nomor versi wajib diisi (contoh: 1.0.0).',
+        ]);
+
+        $stored = DeviceAgentReleaseService::storeRelease(
+            $this->releaseFile,
+            $this->releaseVersion,
+            $this->releaseChangelog,
+            $user,
+        );
+
+        $this->releaseFile = null;
+        $this->releaseVersion = '';
+        $this->releaseChangelog = '';
+
+        Notification::make()
+            ->title("Rilis v{$stored['version']} Berhasil Diunggah")
+            ->body("SHA-256: ".substr($stored['sha256'], 0, 16).'...')
+            ->success()
+            ->send();
+    }
+
+    public function deleteRelease(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
+
+        if (DeviceAgentReleaseService::deleteRelease($user)) {
+            Notification::make()
+                ->title('Rilis .exe Dihapus')
+                ->success()
+                ->send();
+        }
+    }
+
+    public function saveGlobalSettings(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
+
+        $this->validate([
+            'settingDefaultLevel' => ['required', 'integer', 'in:0,1,2,3'],
+            'settingRequireDdmm' => ['boolean'],
+            'settingPopupRequired' => ['boolean'],
+            'settingSyncIntervalSec' => ['required', 'integer', 'min:60', 'max:1800'],
+            'settingRetentionDays' => ['required', 'integer', 'min:30', 'max:730'],
+            'settingTechnicianPin' => ['nullable', 'string', 'min:4', 'max:32'],
+        ]);
+
+        Setting::set('agent_default_level', (string) $this->settingDefaultLevel);
+        Setting::set('agent_require_ddmm', $this->settingRequireDdmm ? '1' : '0');
+        Setting::set('agent_popup_required', $this->settingPopupRequired ? '1' : '0');
+        Setting::set('agent_sync_interval_sec', (string) $this->settingSyncIntervalSec);
+        Setting::set('agent_retention_days', (string) $this->settingRetentionDays);
+
+        $pinUpdated = false;
+        $cleanPin = trim($this->settingTechnicianPin);
+        if ($cleanPin !== '') {
+            Setting::set('agent_technician_pin_hash', hash('sha256', $cleanPin));
+            $this->settingTechnicianPin = '';
+            $pinUpdated = true;
+        }
+
+        ActivityLogger::log(
+            'device_agent.settings_updated',
+            'Memperbarui pengaturan global LATEKAJE Lab Agent',
+            null,
+            [
+                'agent_default_level' => $this->settingDefaultLevel,
+                'agent_require_ddmm' => $this->settingRequireDdmm,
+                'agent_popup_required' => $this->settingPopupRequired,
+                'agent_sync_interval_sec' => $this->settingSyncIntervalSec,
+                'agent_retention_days' => $this->settingRetentionDays,
+                'technician_pin_updated' => $pinUpdated,
+            ],
+        );
+
+        Notification::make()
+            ->title('Pengaturan Global Agent Tersimpan')
+            ->body($pinUpdated ? 'Pengaturan global & PIN Mode Teknisi berhasil diperbarui.' : 'Pengaturan global berhasil diperbarui.')
+            ->success()
+            ->send();
+    }
+
+    private function loadGlobalSettings(): void
+    {
+        $this->settingDefaultLevel = max(
+            DeviceClient::LEVEL_SESSION_ONLY,
+            min(DeviceClient::LEVEL_TIMELINE_DOMAIN, (int) Setting::get('agent_default_level', DeviceClient::LEVEL_TIMELINE))
+        );
+        $this->settingRequireDdmm = Setting::boolean('agent_require_ddmm', false);
+        $this->settingPopupRequired = Setting::boolean('agent_popup_required', true);
+        $this->settingSyncIntervalSec = max(60, min(1800, (int) Setting::get('agent_sync_interval_sec', 180)));
+        $this->settingRetentionDays = max(30, min(730, (int) Setting::get('agent_retention_days', 180)));
+        $this->settingTechnicianPin = '';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function getViewData(): array
+    {
+        $user = auth()->user();
+        $canManageSensitive = DeviceAgentReleaseService::canManageSensitive($user);
+        $locations = Location::query()->orderBy('label')->get(['id', 'label']);
+
+        // KPI Tab 1
+        $totalDevices = DeviceClient::query()->count();
+        $activeClientIds = DeviceUsageSession::query()
+            ->whereNull('ended_at')
+            ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+            ->where('started_at', '>=', now()->subHours(24))
+            ->distinct()
+            ->pluck('device_client_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $activeCount = count($activeClientIds);
+        $offlineCount = max(0, $totalDevices - $activeCount);
+        $alertCount = DeviceClient::query()
+            ->whereNotNull('hardware_alert')
+            ->where('hardware_alert', '!=', '')
+            ->count();
+
+        // Tab 1: Filtered Devices
+        $devices = collect();
+        if ($this->activeTab === self::TAB_DEVICES) {
+            $deviceQuery = DeviceClient::query()
+                ->with(['assetItem.asset', 'assetItem.location'])
+                ->orderByDesc('last_seen_at')
+                ->orderByDesc('id');
+
+            if ($this->deviceLocationId !== '') {
+                $locId = (int) $this->deviceLocationId;
+                $deviceQuery->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId));
+            }
+
+            if ($this->deviceAlertOnly) {
+                $deviceQuery->whereNotNull('hardware_alert')->where('hardware_alert', '!=', '');
+            }
+
+            $search = trim($this->deviceSearch);
+            if ($search !== '') {
+                $like = '%'.mb_strtolower($search).'%';
+                $deviceQuery->where(function (Builder $q) use ($like): void {
+                    $q->whereRaw('LOWER(COALESCE(hostname, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(last_ip, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(last_mac, "")) LIKE ?', [$like])
+                        ->orWhereHas('assetItem', function (Builder $iq) use ($like): void {
+                            $iq->whereRaw('LOWER(nomor_seri_atau_qr) LIKE ?', [$like])
+                                ->orWhereHas('asset', fn (Builder $aq) => $aq->whereRaw('LOWER(nama_alat) LIKE ?', [$like]));
+                        });
+                });
+            }
+
+            $devices = $deviceQuery->get();
+        }
+
+        // Tab 1: Server-side search options when register modal is open
+        $registerUnitOptions = [];
+        if ($this->showRegisterModal) {
+            $registerUnitOptions = AssetItem::searchSelectOptions(
+                search: $this->registerUnitSearch,
+                scope: fn (Builder $q) => $q
+                    ->where('status', '!=', AssetItem::STATUS_RETIRED)
+                    ->whereDoesntHave('deviceClient'),
+                limit: 40,
+            );
+        }
+
+        // Tab 2: Sessions
+        $sessions = null;
+        $allDeviceOptions = [];
+        $groupOptions = [];
+        $detailSession = null;
+
+        if ($this->activeTab === self::TAB_SESSIONS) {
+            $sessionQuery = DeviceUsageSession::query()
+                ->with(['assetItem.asset', 'assetItem.location', 'deviceClient'])
+                ->orderByDesc('started_at')
+                ->orderByDesc('id');
+
+            if ($this->sessionDateFrom !== '') {
+                try {
+                    $sessionQuery->where('started_at', '>=', Carbon::parse($this->sessionDateFrom)->startOfDay());
+                } catch (\Throwable) {
+                }
+            }
+
+            if ($this->sessionDateTo !== '') {
+                try {
+                    $sessionQuery->where('started_at', '<=', Carbon::parse($this->sessionDateTo)->endOfDay());
+                } catch (\Throwable) {
+                }
+            }
+
+            if ($this->sessionLocationId !== '') {
+                $locId = (int) $this->sessionLocationId;
+                $sessionQuery->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId));
+            }
+
+            if ($this->sessionDeviceClientId !== '') {
+                $sessionQuery->where('device_client_id', (int) $this->sessionDeviceClientId);
+            }
+
+            if ($this->sessionBorrowerGroup !== '') {
+                $sessionQuery->where('borrower_group', $this->sessionBorrowerGroup);
+            }
+
+            $sSearch = trim($this->sessionSearch);
+            if ($sSearch !== '') {
+                $like = '%'.mb_strtolower($sSearch).'%';
+                $sessionQuery->where(function (Builder $q) use ($like): void {
+                    $q->whereRaw('LOWER(borrower_name) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(borrower_code, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(purpose, "")) LIKE ?', [$like]);
+                });
+            }
+
+            $sessions = $sessionQuery->paginate(15, ['*'], 'sessionsPage');
+
+            $allDeviceOptions = DeviceClient::query()
+                ->with('assetItem.asset')
+                ->orderBy('id')
+                ->get()
+                ->mapWithKeys(fn (DeviceClient $dc): array => [
+                    $dc->id => $dc->assetItem?->displayLabel() ?? "Perangkat #{$dc->id}",
+                ])
+                ->all();
+
+            $groupOptions = DeviceUsageSession::query()
+                ->whereNotNull('borrower_group')
+                ->where('borrower_group', '!=', '')
+                ->distinct()
+                ->orderBy('borrower_group')
+                ->pluck('borrower_group')
+                ->all();
+
+            if ($this->detailSessionId !== null) {
+                $detailSession = DeviceUsageSession::query()
+                    ->with(['assetItem.asset', 'assetItem.location', 'deviceClient'])
+                    ->find($this->detailSessionId);
+            }
+        }
+
+        // Tab 3: Release Info
+        $currentRelease = DeviceAgentReleaseService::currentRelease();
+        $hasTechnicianPin = filled(Setting::get('agent_technician_pin_hash', ''));
+
+        return [
+            'canManageSensitive' => $canManageSensitive,
+            'locations' => $locations,
+            'kpi' => [
+                'total' => $totalDevices,
+                'active' => $activeCount,
+                'offline' => $offlineCount,
+                'alert' => $alertCount,
+            ],
+            'activeClientIds' => $activeClientIds,
+            'devices' => $devices,
+            'registerUnitOptions' => $registerUnitOptions,
+            'sessions' => $sessions,
+            'allDeviceOptions' => $allDeviceOptions,
+            'groupOptions' => $groupOptions,
+            'detailSession' => $detailSession,
+            'currentRelease' => $currentRelease,
+            'hasTechnicianPin' => $hasTechnicianPin,
+            'levelOptions' => DeviceClient::levelOptions(),
+        ];
+    }
+}

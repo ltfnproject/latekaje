@@ -1,0 +1,395 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Filament\Pages\DeviceMonitor;
+use App\Filament\Pages\ScanLookup;
+use App\Models\Asset;
+use App\Models\AssetItem;
+use App\Models\DeviceClient;
+use App\Models\DeviceUsageSession;
+use App\Models\Location;
+use App\Models\Setting;
+use App\Models\User;
+use App\Services\DeviceAgentReleaseService;
+use App\Services\DeviceAgentService;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Tests\TestCase;
+use ZipArchive;
+
+class DeviceMonitorUiTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    /** @var array<int, string> */
+    private array $createdReleasePaths = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::flush();
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->createdReleasePaths as $relPath) {
+            if (Storage::disk('local')->exists($relPath)) {
+                Storage::disk('local')->delete($relPath);
+            }
+        }
+        $this->createdReleasePaths = [];
+        Cache::flush();
+        parent::tearDown();
+    }
+
+    private function makeUser(string $role): User
+    {
+        $suffix = strtolower(Str::random(6));
+
+        return User::create([
+            'name' => 'User '.strtoupper($role).' '.$suffix,
+            'email' => "{$role}.{$suffix}@smkw9jepara.sch.id",
+            'password' => 'Password123!',
+            'role' => $role,
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+    }
+
+    /**
+     * @return array{location: Location, asset: Asset, item: AssetItem}
+     */
+    private function makePcUnit(): array
+    {
+        $location = Location::firstOrCreate(
+            ['key' => 'lab_tjkt'],
+            ['label' => 'Lab TJKT']
+        );
+
+        $suffix = strtoupper(Str::random(6));
+        $asset = Asset::create([
+            'kode_aset' => 'TJKT-PC-U'.$suffix,
+            'nama_alat' => 'PC Praktik UI '.$suffix,
+            'jenis' => 'Komputer',
+            'tracking_mode' => Asset::MODE_SERIALIZED,
+            'stok' => 1,
+        ]);
+
+        $item = AssetItem::create([
+            'asset_id' => $asset->id,
+            'location_id' => $location->id,
+            'nomor_seri_atau_qr' => 'TJKT-PC-'.random_int(10000, 99999).$suffix,
+            'kondisi' => 'baik',
+            'status' => AssetItem::STATUS_INSTALLED,
+        ]);
+
+        return [
+            'location' => $location,
+            'asset' => $asset,
+            'item' => $item,
+        ];
+    }
+
+    public function test_rbac_page_and_download_routes_for_all_roles(): void
+    {
+        $unit = $this->makePcUnit();
+        $paired = DeviceAgentService::registerOrPair($unit['item']);
+        $client = $paired['client'];
+
+        // Role yang BOLEH akses halaman & install-script
+        foreach (['superadmin', 'admin', 'staff'] as $allowedRole) {
+            $this->flushSession();
+            $user = $this->makeUser($allowedRole);
+            $this->actingAs($user)
+                ->get('/admin/device-monitor')
+                ->assertOk()
+                ->assertSee('Monitor PC &amp; Laptop', false);
+
+            $this->actingAs($user)
+                ->get(route('files.agent.install-script'))
+                ->assertOk()
+                ->assertHeader('X-Content-Type-Options', 'nosniff');
+        }
+
+        // Role yang DITOLAK 403 (assistant = Admin Prakerin, users = Peminjam)
+        foreach (['assistant', 'users'] as $deniedRole) {
+            $this->flushSession();
+            $user = $this->makeUser($deniedRole);
+
+            $this->actingAs($user)
+                ->get('/admin/device-monitor')
+                ->assertForbidden();
+
+            $this->actingAs($user)
+                ->get(route('files.agent.download'))
+                ->assertForbidden();
+
+            $this->actingAs($user)
+                ->get(route('files.agent.install-script'))
+                ->assertForbidden();
+
+            $this->actingAs($user)
+                ->get(route('files.agent.package', ['deviceClient' => $client->id, 'key' => str_repeat('a', 48)]))
+                ->assertForbidden();
+        }
+    }
+
+    public function test_rbac_sensitive_actions_block_staff_and_allow_admin_and_superadmin(): void
+    {
+        $staff = $this->makeUser('staff');
+        $admin = $this->makeUser('admin');
+        $superadmin = $this->makeUser('superadmin');
+
+        $unit1 = $this->makePcUnit();
+        $unit2 = $this->makePcUnit();
+
+        // 1. Toolman (staff) BOLEH mendaftarkan PC & reset baseline hardware
+        $this->actingAs($staff);
+        Livewire::test(DeviceMonitor::class)
+            ->call('openRegisterModal')
+            ->set('registerAssetItemId', (string) $unit1['item']->id)
+            ->call('registerDevice')
+            ->assertHasNoErrors();
+
+        $client1 = DeviceClient::where('asset_item_id', $unit1['item']->id)->firstOrFail();
+        $client1->update([
+            'hardware_baseline' => ['ram_gb' => 16],
+            'hardware_current' => ['ram_gb' => 8, 'disk_total_gb' => 512],
+            'hardware_alert' => 'RAM berkurang dari 16 GB ke 8 GB',
+        ]);
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('resetHardwareBaseline', $client1->id);
+
+        $client1->refresh();
+        $this->assertNull($client1->hardware_alert);
+        $this->assertEquals(8, $client1->hardware_baseline['ram_gb'] ?? null);
+
+        // 2. Toolman (staff) DITOLAK 403 pada aksi sensitif (settings, upload, rotate, delete)
+        Livewire::test(DeviceMonitor::class)
+            ->call('saveGlobalSettings')
+            ->assertForbidden();
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('uploadRelease')
+            ->assertForbidden();
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('rotateAndPreparePackage', $client1->id)
+            ->assertForbidden();
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('deleteDevicePairing', $client1->id)
+            ->assertForbidden();
+
+        // 3. KKK (admin) BERHASIL menyimpan pengaturan global (termasuk PIN Mode Teknisi terenkripsi) & rotasi token
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->set('settingDefaultLevel', 3)
+            ->set('settingRequireDdmm', true)
+            ->set('settingPopupRequired', false)
+            ->set('settingSyncIntervalSec', 240)
+            ->set('settingRetentionDays', 90)
+            ->set('settingTechnicianPin', '998877')
+            ->call('saveGlobalSettings')
+            ->assertHasNoErrors();
+
+        $this->assertSame('3', (string) Setting::get('agent_default_level'));
+        $this->assertTrue(Setting::boolean('agent_require_ddmm'));
+        $this->assertFalse(Setting::boolean('agent_popup_required'));
+        $this->assertSame('240', (string) Setting::get('agent_sync_interval_sec'));
+        $this->assertSame('90', (string) Setting::get('agent_retention_days'));
+        $this->assertSame(hash('sha256', '998877'), (string) Setting::get('agent_technician_pin_hash'));
+
+        $rawPin = Setting::where('key', 'agent_technician_pin_hash')->value('value');
+        $this->assertStringStartsWith('enc::', (string) $rawPin);
+
+        $oldHash = $client1->device_token_hash;
+        Livewire::test(DeviceMonitor::class)
+            ->call('rotateAndPreparePackage', $client1->id)
+            ->assertHasNoErrors();
+        $this->assertNotSame($oldHash, $client1->fresh()->device_token_hash);
+
+        // 4. Superadmin BERHASIL menghapus pairing
+        $paired2 = DeviceAgentService::registerOrPair($unit2['item']);
+        $this->actingAs($superadmin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('deleteDevicePairing', $paired2['client']->id)
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseMissing('device_clients', ['id' => $paired2['client']->id]);
+    }
+
+    public function test_release_upload_validates_pe_magic_bytes_and_serves_private_download(): void
+    {
+        $admin = $this->makeUser('admin');
+        $staff = $this->makeUser('staff');
+
+        // 1. File palsu .exe (tanpa magic bytes MZ) harus ditolak
+        $fakeExe = UploadedFile::fake()->createWithContent('fake-agent.exe', 'NOT_A_PE_BINARY_FILE');
+        try {
+            DeviceAgentReleaseService::storeRelease($fakeExe, '1.0.0-bad', 'fake', $admin);
+            $this->fail('File .exe tanpa header MZ seharusnya ditolak.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('releaseFile', $e->errors());
+        }
+
+        // 2. File valid .exe (diawali magic bytes MZ / 0x4D 0x5A) tersimpan di disk privat
+        $version = '1.9.9-test'.random_int(10, 99);
+        $validBinary = "\x4D\x5A\x90\x00\x03\x00\x00\x00LATEKAJE_TEST_PE_BINARY";
+        $validExe = UploadedFile::fake()->createWithContent('LATEKAJE-Agent.exe', $validBinary);
+
+        $release = DeviceAgentReleaseService::storeRelease($validExe, $version, 'Rilis uji otomatis', $admin);
+        $this->createdReleasePaths[] = $release['relative_path'];
+
+        $this->assertTrue($release['exists']);
+        $this->assertSame($version, $release['version']);
+        $this->assertSame(hash('sha256', $validBinary), $release['sha256']);
+        $this->assertSame($release['sha256'], (string) Setting::get('agent_release_sha256'));
+        $this->assertTrue(Storage::disk('local')->exists($release['relative_path']));
+
+        // 3. Toolman (staff) dapat mengunduh melalui /files/agent/download dengan header aman
+        $response = $this->actingAs($staff)->get(route('files.agent.download'));
+        $response->assertOk();
+        $response->assertHeader('X-Content-Type-Options', 'nosniff');
+        $cacheControl = (string) $response->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('no-store', $cacheControl);
+    }
+
+    public function test_one_time_zip_package_download_contains_expected_files_and_expires_after_first_use(): void
+    {
+        $admin = $this->makeUser('admin');
+        $unit = $this->makePcUnit();
+
+        // Unggah rilis .exe valid dulu agar ikut dikemas ke ZIP
+        $version = '2.0.0-zip'.random_int(10, 99);
+        $validBinary = "\x4D\x5A\x90\x00ZIP_TEST_AGENT_BINARY";
+        $validExe = UploadedFile::fake()->createWithContent('LATEKAJE-Agent.exe', $validBinary);
+        $release = DeviceAgentReleaseService::storeRelease($validExe, $version, 'Untuk uji ZIP', $admin);
+        $this->createdReleasePaths[] = $release['relative_path'];
+
+        // Daftarkan unit melalui Livewire DeviceMonitor
+        $this->actingAs($admin);
+        $component = Livewire::test(DeviceMonitor::class)
+            ->call('openRegisterModal')
+            ->set('registerAssetItemId', (string) $unit['item']->id)
+            ->call('registerDevice')
+            ->assertHasNoErrors();
+
+        $readyPackage = $component->get('readyPackage');
+        $this->assertIsArray($readyPackage);
+        $this->assertNotEmpty($readyPackage['download_url']);
+        $this->assertStringStartsWith('lkdev_', (string) $readyPackage['plain_token']);
+
+        // Unduh pertama: 200 OK + ZIP valid
+        $downloadResponse = $this->actingAs($admin)->get($readyPackage['download_url']);
+        $downloadResponse->assertOk();
+        $downloadResponse->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('application/zip', (string) $downloadResponse->headers->get('Content-Type'));
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'lk_test_zip_');
+        $this->assertNotFalse($tmpZip);
+        file_put_contents($tmpZip, (string) $downloadResponse->getContent());
+
+        try {
+            $zip = new ZipArchive;
+            $this->assertTrue($zip->open($tmpZip) === true);
+
+            $configRaw = $zip->getFromName('config.json');
+            $scriptRaw = $zip->getFromName('install-agent.ps1');
+            $readmeRaw = $zip->getFromName('CARA-PASANG.txt');
+            $exeRaw = $zip->getFromName('LATEKAJE-Agent.exe');
+
+            $zip->close();
+
+            $this->assertIsString($configRaw);
+            $config = json_decode($configRaw, true);
+            $this->assertSame($unit['item']->nomor_seri_atau_qr, $config['asset_qr'] ?? null);
+            $this->assertSame($readyPackage['plain_token'], $config['device_token'] ?? null);
+            $this->assertStringStartsWith('lkdev_', (string) ($config['device_token'] ?? ''));
+
+            $this->assertIsString($scriptRaw);
+            $this->assertStringContainsString('LATEKAJE-Lab-Agent', $scriptRaw);
+
+            $this->assertIsString($readmeRaw);
+            $this->assertStringContainsString($unit['item']->nomor_seri_atau_qr, $readmeRaw);
+
+            $this->assertSame($validBinary, $exeRaw);
+        } finally {
+            if (is_file($tmpZip)) {
+                @unlink($tmpZip);
+            }
+        }
+
+        // Unduh kedua dengan key yang sama WAJIB gagal (410 Gone)
+        $this->actingAs($admin)
+            ->get($readyPackage['download_url'])
+            ->assertStatus(410);
+    }
+
+    public function test_scan_lookup_shows_device_monitor_block_only_for_admin_and_staff(): void
+    {
+        $unit = $this->makePcUnit();
+        $paired = DeviceAgentService::registerOrPair($unit['item']);
+        $client = $paired['client'];
+
+        $client->update([
+            'hostname' => 'PC-LAB-TJKT-07',
+            'hardware_alert' => 'Sisa ruang disk kritis (< 10%)',
+            'last_seen_at' => now()->subMinutes(2),
+        ]);
+
+        // Buat 6 sesi (ScanLookup hanya menampilkan 5 terbaru)
+        for ($i = 1; $i <= 6; $i++) {
+            DeviceUsageSession::create([
+                'session_uuid' => (string) Str::uuid(),
+                'device_client_id' => $client->id,
+                'asset_item_id' => $unit['item']->id,
+                'borrower_code' => 'NIS00'.$i,
+                'borrower_name' => 'Siswa Ke-'.$i,
+                'borrower_group' => 'XI TJKT A',
+                'tracking_level' => 2,
+                'started_at' => now()->subMinutes(10 * (7 - $i)),
+                'ended_at' => $i === 6 ? null : now()->subMinutes(10 * (7 - $i) - 5),
+                'duration_minutes' => 5,
+                'end_reason' => $i === 6 ? DeviceUsageSession::END_REASON_ACTIVE : DeviceUsageSession::END_REASON_NORMAL,
+                'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+            ]);
+        }
+
+        // 1. Admin (KKK) & Staff (Toolman) melihat blok device_monitor + 5 sesi terakhir
+        foreach (['admin', 'staff'] as $role) {
+            $user = $this->makeUser($role);
+            $this->actingAs($user);
+
+            $lw = Livewire::test(ScanLookup::class)
+                ->call('lookupCode', $unit['item']->nomor_seri_atau_qr);
+
+            $result = $lw->get('result');
+            $this->assertIsArray($result['device_monitor'] ?? null);
+            $this->assertCount(5, $result['device_monitor']['recent_sessions']);
+            $this->assertSame('Siswa Ke-6', $result['device_monitor']['recent_sessions'][0]['borrower_name']);
+            $this->assertSame('Sisa ruang disk kritis (< 10%)', $result['device_monitor']['hardware_alert']);
+            $this->assertStringContainsString('/admin/device-monitor', (string) $result['device_monitor']['monitor_url']);
+        }
+
+        // 2. Peminjam (users) & Admin Prakerin (assistant) TIDAK melihat blok device_monitor
+        foreach (['users', 'assistant'] as $role) {
+            $user = $this->makeUser($role);
+            $this->actingAs($user);
+
+            $lw = Livewire::test(ScanLookup::class)
+                ->call('lookupCode', $unit['item']->nomor_seri_atau_qr);
+
+            $result = $lw->get('result');
+            $this->assertNull($result['device_monitor'] ?? null);
+        }
+    }
+}
