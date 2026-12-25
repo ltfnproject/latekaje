@@ -129,7 +129,8 @@ class DeviceAgentApiTest extends TestCase
             ->assertJsonPath('policy.require_ddmm', false)
             ->assertJsonPath('policy.popup_required', true)
             ->assertJsonPath('policy.sync_interval_sec', 180)
-            ->assertJsonPath('policy.technician_pin_hash', 'sha256:techpinhash-encrypted-test');
+            ->assertJsonPath('policy.technician_pin_hash', 'sha256:techpinhash-encrypted-test')
+            ->assertJsonPath('policy.device_salt', $globalDevice['client']->device_salt);
 
         // Override per-PC: Level 3 & require_ddmm = true
         $overrideDevice = $this->createPairedDevice(

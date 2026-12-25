@@ -41,6 +41,7 @@ class DeviceAgentController extends Controller
                 'popup_required' => Setting::boolean('agent_popup_required', true),
                 'sync_interval_sec' => max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
                 'technician_pin_hash' => Setting::get('agent_technician_pin_hash'),
+                'device_salt' => $client->device_salt,
             ],
             'directory_version' => $directoryVersion,
             'server_time' => now()->toIso8601String(),

@@ -1,0 +1,503 @@
+using System;
+using System.Drawing;
+using System.Net.NetworkInformation;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using LatekajeAgent.Forms;
+using LatekajeAgent.Models;
+using LatekajeAgent.Services;
+using Microsoft.Win32;
+
+namespace LatekajeAgent
+{
+    public sealed class TrayApplicationContext : ApplicationContext
+    {
+        private const int WM_DEVICECHANGE = 0x0219;
+
+        private readonly AgentConfig _config;
+        private readonly LocalDatabase _db;
+        private readonly ApiClient _api;
+        private readonly TelemetryCollector _telemetry;
+        private readonly ActivityTracker _activityTracker;
+        private readonly SyncManager _syncManager;
+
+        private readonly NotifyIcon _notifyIcon;
+        private readonly ContextMenuStrip _menu;
+        private readonly ToolStripMenuItem _miUnit;
+        private readonly ToolStripMenuItem _miUser;
+        private readonly ToolStripMenuItem _miDuration;
+        private readonly ToolStripMenuItem _miStatus;
+        private readonly ToolStripMenuItem _miSwitchOrCheckIn;
+        private readonly ToolStripMenuItem _miReportDamage;
+        private readonly ToolStripMenuItem _miEndSession;
+        private readonly ToolStripMenuItem _miSyncNow;
+
+        private readonly SynchronizationContext _uiContext;
+        private readonly System.Windows.Forms.Timer _heartbeatTimer;
+        private readonly System.Windows.Forms.Timer _syncTimer;
+        private readonly System.Threading.Timer _activitySampleTimer;
+        private readonly DeviceNotificationWindow _deviceWatcherWindow;
+
+        private DeviceInfo _device;
+        private AgentPolicy _policy;
+        private SessionRecord? _activeSession;
+        private DateTimeOffset? _activeStartedAt;
+        private CheckInForm? _openCheckInForm;
+        private bool _isShuttingDown;
+
+        private sealed class DeviceNotificationWindow : NativeWindow
+        {
+            private readonly Action _onDeviceChanged;
+
+            public DeviceNotificationWindow(Action onDeviceChanged)
+            {
+                _onDeviceChanged = onDeviceChanged;
+                CreateHandle(new CreateParams());
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_DEVICECHANGE)
+                {
+                    _onDeviceChanged();
+                }
+                base.WndProc(ref m);
+            }
+        }
+
+        public TrayApplicationContext(AgentConfig config, LocalDatabase db)
+        {
+            _config = config;
+            _db = db;
+            _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
+            _device = _db.GetDeviceInfo(_config);
+            _policy = _db.GetPolicy();
+
+            _api = new ApiClient(_config);
+            _telemetry = new TelemetryCollector();
+            _activityTracker = new ActivityTracker();
+            _syncManager = new SyncManager(_db, _api, _telemetry);
+
+            _syncManager.PolicyAndDeviceUpdated += OnPolicyAndDeviceUpdated;
+            _syncManager.DirectoryUpdated += OnDirectoryUpdated;
+            _syncManager.StatusChanged += OnSyncStatusChanged;
+
+            // Context menu tray
+            _menu = new ContextMenuStrip();
+            _miUnit = new ToolStripMenuItem("Unit: -") { Enabled = false };
+            _miUser = new ToolStripMenuItem("Pengguna: Belum Check-in") { Enabled = false };
+            _miDuration = new ToolStripMenuItem("Durasi: 0 menit") { Enabled = false };
+            _miStatus = new ToolStripMenuItem("Status: Menghubungkan...") { Enabled = false };
+
+            _miSwitchOrCheckIn = new ToolStripMenuItem("Check-in / Mulai Pakai", null, (_, _) => OnSwitchOrCheckInClicked());
+            _miReportDamage = new ToolStripMenuItem("Lapor Kerusakan PC/Laptop", null, (_, _) => OnReportDamageClicked());
+            _miEndSession = new ToolStripMenuItem("Selesai Pakai", null, (_, _) => OnEndSessionClicked());
+            _miSyncNow = new ToolStripMenuItem("Sinkronkan Sekarang", null, async (_, _) => await OnManualSyncClickedAsync());
+
+            _menu.Items.Add(_miUnit);
+            _menu.Items.Add(_miUser);
+            _menu.Items.Add(_miDuration);
+            _menu.Items.Add(_miStatus);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_miSwitchOrCheckIn);
+            _menu.Items.Add(_miReportDamage);
+            _menu.Items.Add(_miEndSession);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(_miSyncNow);
+
+            _notifyIcon = new NotifyIcon
+            {
+                Icon = IconHelper.CreateStatusIcon(false, false),
+                ContextMenuStrip = _menu,
+                Visible = true,
+            };
+            _notifyIcon.DoubleClick += (_, _) =>
+            {
+                if (_activeSession == null)
+                {
+                    ShowCheckInPopup();
+                }
+                else
+                {
+                    _notifyIcon.ShowBalloonTip(
+                        2500,
+                        "LATEKAJE Lab Agent",
+                        $"Aktif dipakai oleh {_activeSession.BorrowerName} ({_activeSession.DurationMinutes} menit).",
+                        ToolTipIcon.Info);
+                }
+            };
+
+            // Hidden native window for instant WM_DEVICECHANGE USB capture
+            _deviceWatcherWindow = new DeviceNotificationWindow(() =>
+            {
+                if (_activeSession != null)
+                {
+                    _activityTracker.CheckUsbDrivesNow();
+                }
+            });
+
+            // Background activity sampler every 5 seconds (off UI thread!)
+            _activitySampleTimer = new System.Threading.Timer(_ =>
+            {
+                if (_activeSession != null && !_isShuttingDown)
+                {
+                    _activityTracker.SampleTick();
+                }
+            }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+
+            // Heartbeat timer every 60 seconds
+            _heartbeatTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+            _heartbeatTimer.Tick += (_, _) => PersistHeartbeat();
+            _heartbeatTimer.Start();
+
+            // Auto-sync timer (default 180s, updates dynamically from policy)
+            _syncTimer = new System.Windows.Forms.Timer
+            {
+                Interval = Math.Max(30, _policy.SyncIntervalSec) * 1000,
+            };
+            _syncTimer.Tick += async (_, _) =>
+            {
+                PersistHeartbeat();
+                await _syncManager.SyncNowAsync();
+            };
+            _syncTimer.Start();
+
+            // System & network lifecycle events
+            NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+            SystemEvents.SessionEnding += OnSessionEnding;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+            RefreshTrayUi();
+
+            // Jalankan sync awal di background, lalu langsung tampilkan popup check-in lembut
+            _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+            _uiContext.Post(_ => ShowCheckInPopup(), null);
+        }
+
+        private void OnPolicyAndDeviceUpdated(DeviceInfo device, AgentPolicy policy)
+        {
+            _uiContext.Post(_ =>
+            {
+                _device = device;
+                _policy = policy;
+                _activityTracker.UpdateTrackingLevel(policy.TrackingLevel);
+
+                int newIntervalMs = Math.Max(30, policy.SyncIntervalSec) * 1000;
+                if (_syncTimer.Interval != newIntervalMs)
+                {
+                    _syncTimer.Interval = newIntervalMs;
+                }
+
+                RefreshTrayUi();
+                _openCheckInForm?.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: false);
+            }, null);
+        }
+
+        private void OnDirectoryUpdated()
+        {
+            _uiContext.Post(_ =>
+            {
+                _openCheckInForm?.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: true);
+            }, null);
+        }
+
+        private void OnSyncStatusChanged(bool online, string? error)
+        {
+            _uiContext.Post(_ =>
+            {
+                RefreshTrayUi();
+                _openCheckInForm?.RefreshState(_device, _policy, online, reloadDirectory: false);
+            }, null);
+        }
+
+        private void RefreshTrayUi()
+        {
+            bool hasSession = _activeSession != null;
+            bool isOnline = _syncManager.IsOnline;
+
+            _miUnit.Text = $"Unit: {_device.AssetName} ({_device.AssetQr})";
+            _miUser.Text = hasSession
+                ? $"Pengguna: {_activeSession!.BorrowerName} ({_activeSession.BorrowerCode ?? "-"})"
+                : "Pengguna: Belum Check-in";
+            _miDuration.Text = hasSession
+                ? $"Durasi: {_activeSession!.DurationMinutes} menit (Lv {_activeSession.TrackingLevel})"
+                : $"Mode Pencatatan: Level {_policy.TrackingLevel}";
+            _miStatus.Text = isOnline
+                ? "Status: Online · Tersinkron"
+                : "Status: Offline · Antrean SQLite Lokal";
+
+            _miSwitchOrCheckIn.Text = hasSession ? "Ganti Pengguna" : "Check-in / Mulai Pakai";
+            _miEndSession.Enabled = hasSession;
+
+            Icon? oldIcon = _notifyIcon.Icon;
+            _notifyIcon.Icon = IconHelper.CreateStatusIcon(isOnline, hasSession);
+            oldIcon?.Dispose();
+
+            string userLabel = hasSession ? _activeSession!.BorrowerName : "Menunggu Check-in";
+            string connLabel = isOnline ? "Online" : "Offline";
+            string tooltip = $"LATEKAJE Agent — {userLabel} · {connLabel}";
+            _notifyIcon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 60) + "..." : tooltip;
+        }
+
+        private void ShowCheckInPopup()
+        {
+            if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+            {
+                _openCheckInForm.WindowState = FormWindowState.Normal;
+                _openCheckInForm.Activate();
+                return;
+            }
+
+            using var form = new CheckInForm(_db, _device, _policy, _syncManager.IsOnline);
+            _openCheckInForm = form;
+            DialogResult dr = form.ShowDialog();
+            _openCheckInForm = null;
+
+            if (dr == DialogResult.OK && form.Selection != null)
+            {
+                StartNewSession(form.Selection);
+            }
+            else
+            {
+                RefreshTrayUi();
+            }
+        }
+
+        private void StartNewSession(CheckInSelection sel)
+        {
+            DateTimeOffset now = DateTimeOffset.Now;
+            _activeStartedAt = now;
+
+            int level = Math.Clamp(_policy.TrackingLevel, 0, 3);
+            _activityTracker.ResetForNewSession(level);
+
+            HardwareTelemetry initialTelemetry = _telemetry.Collect();
+
+            _activeSession = new SessionRecord
+            {
+                SessionUuid = Guid.NewGuid().ToString(),
+                BorrowerCode = sel.BorrowerCode,
+                BorrowerName = sel.BorrowerName,
+                BorrowerGroup = sel.BorrowerGroup,
+                Purpose = sel.Purpose,
+                TrackingLevel = level,
+                StartedAt = now.ToString("O"),
+                EndedAt = null,
+                LastHeartbeatAt = now.ToString("O"),
+                DurationMinutes = 0,
+                ActiveMinutes = 0,
+                IdleMinutes = 0,
+                EndReason = "active",
+                SyncSource = _syncManager.IsOnline ? "online" : "offline_sync",
+                TelemetryJson = JsonSerializer.Serialize(initialTelemetry),
+                Synced = false,
+            };
+
+            _db.UpsertSession(_activeSession);
+            RefreshTrayUi();
+
+            _notifyIcon.ShowBalloonTip(
+                2500,
+                "Sesi Dimulai — LATEKAJE",
+                $"Selamat praktik, {sel.BorrowerName}! Agent berjalan tenang di System Tray.",
+                ToolTipIcon.Info);
+
+            _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+        }
+
+        private void PersistHeartbeat()
+        {
+            if (_activeSession == null || _activeStartedAt == null)
+            {
+                return;
+            }
+
+            DateTimeOffset now = DateTimeOffset.Now;
+            _activeSession.LastHeartbeatAt = now.ToString("O");
+            _activeSession.DurationMinutes = Math.Max(0, (int)Math.Round((now - _activeStartedAt.Value).TotalMinutes));
+            _activityTracker.ApplySnapshotToSession(_activeSession);
+
+            if (!_syncManager.IsOnline)
+            {
+                _activeSession.SyncSource = "offline_sync";
+            }
+
+            _db.UpsertSession(_activeSession);
+            RefreshTrayUi();
+        }
+
+        private void EndActiveSession(string endReason, bool triggerSyncAsync)
+        {
+            if (_activeSession == null || _activeStartedAt == null)
+            {
+                return;
+            }
+
+            DateTimeOffset now = DateTimeOffset.Now;
+            _activeSession.LastHeartbeatAt = now.ToString("O");
+            _activeSession.EndedAt = now.ToString("O");
+            _activeSession.DurationMinutes = Math.Max(1, (int)Math.Round((now - _activeStartedAt.Value).TotalMinutes));
+            _activeSession.EndReason = endReason;
+            _activeSession.Synced = false;
+            if (!_syncManager.IsOnline)
+            {
+                _activeSession.SyncSource = "offline_sync";
+            }
+
+            _activityTracker.ApplySnapshotToSession(_activeSession);
+            _db.UpsertSession(_activeSession);
+
+            _activeSession = null;
+            _activeStartedAt = null;
+            RefreshTrayUi();
+
+            if (triggerSyncAsync)
+            {
+                _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+            }
+        }
+
+        private void OnSwitchOrCheckInClicked()
+        {
+            if (_activeSession != null)
+            {
+                EndActiveSession("switch_user", triggerSyncAsync: true);
+            }
+
+            ShowCheckInPopup();
+        }
+
+        private void OnEndSessionClicked()
+        {
+            if (_activeSession == null)
+            {
+                return;
+            }
+
+            string name = _activeSession.BorrowerName;
+            EndActiveSession("normal", triggerSyncAsync: true);
+
+            _notifyIcon.ShowBalloonTip(
+                2500,
+                "Sesi Selesai — LATEKAJE",
+                $"Terima kasih, {name}. Sesi penggunaan telah dicatat.",
+                ToolTipIcon.Info);
+
+            ShowCheckInPopup();
+        }
+
+        private void OnReportDamageClicked()
+        {
+            using var form = new DamageReportForm(
+                _syncManager,
+                _device,
+                _activeSession?.BorrowerCode,
+                _activeSession?.BorrowerName);
+            form.ShowDialog();
+            RefreshTrayUi();
+        }
+
+        private async Task OnManualSyncClickedAsync()
+        {
+            PersistHeartbeat();
+            SyncResult res = await _syncManager.SyncNowAsync();
+
+            if (res.Online)
+            {
+                string detail = $"Sesi tersinkron: {res.SessionsSynced}";
+                if (res.DamageReportsSynced > 0)
+                {
+                    detail += $" · Laporan rusak terkirim: {res.DamageReportsSynced}";
+                }
+                if (res.DirectoryUpdated)
+                {
+                    detail += " · Daftar pengguna diperbarui";
+                }
+                _notifyIcon.ShowBalloonTip(3000, "Sinkronisasi Berhasil", detail, ToolTipIcon.Info);
+            }
+            else
+            {
+                _notifyIcon.ShowBalloonTip(
+                    3500,
+                    "Mode Offline",
+                    "Server LATEKAJE belum dapat dijangkau. Data tetap aman tersimpan di SQLite lokal.",
+                    ToolTipIcon.Warning);
+            }
+        }
+
+        private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+        {
+            if (e.IsAvailable && !_isShuttingDown)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(2500);
+                    await _syncManager.SyncNowAsync();
+                });
+            }
+        }
+
+        private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume && !_isShuttingDown)
+            {
+                _uiContext.Post(_ => PersistHeartbeat(), null);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(3000);
+                    await _syncManager.SyncNowAsync();
+                });
+            }
+        }
+
+        private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+        {
+            if (_isShuttingDown)
+            {
+                return;
+            }
+            _isShuttingDown = true;
+
+            try
+            {
+                EndActiveSession("shutdown", triggerSyncAsync: false);
+
+                // Quick sync maksimal 3 detik sebelum Windows shutdown/logoff
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                _syncManager.SyncNowAsync(cts.Token).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Jangan pernah memblokir proses shutdown Windows — data sudah tersimpan di SQLite
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+                SystemEvents.SessionEnding -= OnSessionEnding;
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+
+                _activitySampleTimer.Dispose();
+                _heartbeatTimer.Stop();
+                _heartbeatTimer.Dispose();
+                _syncTimer.Stop();
+                _syncTimer.Dispose();
+                _deviceWatcherWindow.DestroyHandle();
+
+                _notifyIcon.Visible = false;
+                _notifyIcon.Dispose();
+                _menu.Dispose();
+                _syncManager.Dispose();
+                _api.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}

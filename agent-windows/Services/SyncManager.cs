@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using LatekajeAgent.Models;
+
+namespace LatekajeAgent.Services
+{
+    public sealed class SyncResult
+    {
+        public bool Online { get; set; }
+        public int SessionsSynced { get; set; }
+        public int DamageReportsSynced { get; set; }
+        public bool DirectoryUpdated { get; set; }
+        public string? HardwareAlert { get; set; }
+        public string? ErrorMessage { get; set; }
+    }
+
+    public sealed class SyncManager : IDisposable
+    {
+        private readonly LocalDatabase _db;
+        private readonly ApiClient _api;
+        private readonly TelemetryCollector _telemetry;
+        private readonly SemaphoreSlim _syncLock = new SemaphoreSlim(1, 1);
+
+        public bool IsOnline { get; private set; }
+        public DateTimeOffset? LastSyncAt { get; private set; }
+        public string? LastHardwareAlert { get; private set; }
+
+        public event Action<DeviceInfo, AgentPolicy>? PolicyAndDeviceUpdated;
+        public event Action? DirectoryUpdated;
+        public event Action<bool, string?>? StatusChanged;
+
+        public SyncManager(LocalDatabase db, ApiClient api, TelemetryCollector telemetry)
+        {
+            _db = db;
+            _api = api;
+            _telemetry = telemetry;
+        }
+
+        public async Task<SyncResult> SyncNowAsync(CancellationToken ct = default)
+        {
+            if (!await _syncLock.WaitAsync(0, ct).ConfigureAwait(false))
+            {
+                return new SyncResult { Online = IsOnline, ErrorMessage = "Sinkronisasi lain sedang berjalan." };
+            }
+
+            var result = new SyncResult();
+
+            try
+            {
+                // 1. Bootstrap (device info + policy + directory_version)
+                BootstrapResponse bootstrap = await _api.GetBootstrapAsync(ct).ConfigureAwait(false);
+
+                if (bootstrap.Device != null)
+                {
+                    _db.SaveDeviceInfo(bootstrap.Device);
+                }
+
+                AgentPolicy policy = bootstrap.Policy ?? _db.GetPolicy();
+                policy.TrackingLevel = Math.Clamp(policy.TrackingLevel, 0, 3);
+                policy.SyncIntervalSec = Math.Max(30, policy.SyncIntervalSec);
+                _db.SavePolicy(policy);
+
+                if (bootstrap.Device != null)
+                {
+                    PolicyAndDeviceUpdated?.Invoke(bootstrap.Device, policy);
+                }
+
+                // 2. Directory cache (ETag 304 aware)
+                string? localEtag = _db.GetMeta("directory_etag");
+                int cachedCount = _db.GetDirectoryCount();
+                bool needDirectory = cachedCount == 0 ||
+                    string.IsNullOrWhiteSpace(localEtag) ||
+                    (!string.IsNullOrWhiteSpace(bootstrap.DirectoryVersion) &&
+                     !string.Equals(localEtag, bootstrap.DirectoryVersion, StringComparison.Ordinal));
+
+                if (needDirectory)
+                {
+                    var (notModified, dirData, newEtag) = await _api.GetDirectoryAsync(
+                        cachedCount == 0 ? null : localEtag,
+                        ct).ConfigureAwait(false);
+
+                    if (!notModified && dirData != null)
+                    {
+                        _db.ReplaceDirectoryCache(dirData.Members ?? new List<DirectoryMember>());
+                        if (!string.IsNullOrWhiteSpace(newEtag))
+                        {
+                            _db.SetMeta("directory_etag", newEtag);
+                        }
+                        result.DirectoryUpdated = true;
+                        DirectoryUpdated?.Invoke();
+                    }
+                    else if (!string.IsNullOrWhiteSpace(newEtag))
+                    {
+                        _db.SetMeta("directory_etag", newEtag);
+                    }
+                }
+
+                // 3. Flush queued damage reports
+                List<DamageQueueRecord> pendingDamage = _db.GetPendingDamageReports();
+                foreach (DamageQueueRecord dmg in pendingDamage)
+                {
+                    await _api.SendDamageReportAsync(new DamageReportRequest
+                    {
+                        Title = dmg.Title,
+                        Description = dmg.Description,
+                        Severity = dmg.Severity,
+                        BorrowerCode = dmg.BorrowerCode,
+                        BorrowerName = dmg.BorrowerName,
+                    }, ct).ConfigureAwait(false);
+
+                    _db.MarkDamageReportSynced(dmg.Id);
+                    result.DamageReportsSynced++;
+                }
+
+                // 4. Sync pending & active sessions (max 50, only if >= 1 session exists)
+                List<SessionRecord> pendingSessions = _db.GetSessionsToSync(50);
+                if (pendingSessions.Count > 0)
+                {
+                    HardwareTelemetry currentTelemetry = _telemetry.Collect();
+                    var req = new SessionsSyncRequest
+                    {
+                        Telemetry = currentTelemetry,
+                        Sessions = ConvertToSyncPayloads(pendingSessions),
+                    };
+
+                    SessionsSyncResponse syncResp = await _api.SyncSessionsAsync(req, ct).ConfigureAwait(false);
+                    if (syncResp.AcceptedUuids != null && syncResp.AcceptedUuids.Count > 0)
+                    {
+                        _db.MarkFinishedSessionsSynced(syncResp.AcceptedUuids);
+                        result.SessionsSynced = syncResp.AcceptedUuids.Count;
+                    }
+
+                    result.HardwareAlert = syncResp.HardwareAlert;
+                    LastHardwareAlert = syncResp.HardwareAlert;
+                }
+
+                IsOnline = true;
+                LastSyncAt = DateTimeOffset.Now;
+                _db.SetMeta("last_sync_at", LastSyncAt.Value.ToString("O"));
+                result.Online = true;
+                StatusChanged?.Invoke(true, null);
+            }
+            catch (Exception ex)
+            {
+                IsOnline = false;
+                result.Online = false;
+                result.ErrorMessage = ex.Message;
+                StatusChanged?.Invoke(false, ex.Message);
+            }
+            finally
+            {
+                _syncLock.Release();
+            }
+
+            return result;
+        }
+
+        public async Task<(bool SentImmediately, string? TicketCode, string? ErrorMessage)> SubmitDamageReportAsync(
+            string? borrowerCode,
+            string? borrowerName,
+            string severity,
+            string title,
+            string? description,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                DamageReportResponse resp = await _api.SendDamageReportAsync(new DamageReportRequest
+                {
+                    BorrowerCode = borrowerCode,
+                    BorrowerName = borrowerName,
+                    Severity = severity,
+                    Title = title,
+                    Description = description,
+                }, ct).ConfigureAwait(false);
+
+                IsOnline = true;
+                StatusChanged?.Invoke(true, null);
+                return (true, resp.TicketCode, null);
+            }
+            catch (Exception ex)
+            {
+                _db.EnqueueDamageReport(new DamageQueueRecord
+                {
+                    BorrowerCode = borrowerCode,
+                    BorrowerName = borrowerName,
+                    Severity = severity,
+                    Title = title,
+                    Description = description,
+                    CreatedAt = DateTimeOffset.Now.ToString("O"),
+                    Synced = false,
+                });
+
+                IsOnline = false;
+                StatusChanged?.Invoke(false, ex.Message);
+                return (false, null, ex.Message);
+            }
+        }
+
+        private static List<SessionSyncPayload> ConvertToSyncPayloads(List<SessionRecord> records)
+        {
+            var list = new List<SessionSyncPayload>(records.Count);
+            foreach (SessionRecord r in records)
+            {
+                list.Add(new SessionSyncPayload
+                {
+                    SessionUuid = r.SessionUuid,
+                    BorrowerCode = r.BorrowerCode,
+                    BorrowerName = r.BorrowerName,
+                    BorrowerGroup = r.BorrowerGroup,
+                    Purpose = r.Purpose,
+                    TrackingLevel = r.TrackingLevel,
+                    StartedAt = r.StartedAt,
+                    EndedAt = r.EndedAt,
+                    DurationMinutes = r.DurationMinutes,
+                    ActiveMinutes = r.ActiveMinutes,
+                    IdleMinutes = r.IdleMinutes,
+                    EndReason = r.EndReason,
+                    SyncSource = r.SyncSource,
+                    AppSummary = TryDeserialize<List<AppUsageItem>>(r.AppSummaryJson),
+                    Timeline = TryDeserialize<List<TimelineItem>>(r.TimelineJson),
+                    Domains = TryDeserialize<List<DomainUsageItem>>(r.DomainsJson),
+                    UsbEvents = TryDeserialize<List<UsbEventItem>>(r.UsbEventsJson),
+                    TelemetrySnapshot = TryDeserialize<HardwareTelemetry>(r.TelemetryJson),
+                });
+            }
+            return list;
+        }
+
+        private static T? TryDeserialize<T>(string? json) where T : class
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return null;
+            }
+            try
+            {
+                return JsonSerializer.Deserialize<T>(json);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+            _syncLock.Dispose();
+        }
+    }
+}

@@ -42,3 +42,8 @@ run-*.sh
 
 # hasil compile blade (dibuat ulang otomatis)
 /storage/framework/views/*.php
+
+# hasil build client Windows LATEKAJE-Agent (.NET 8)
+/agent-windows/bin/
+/agent-windows/obj/
+/agent-windows/dist/
