@@ -182,6 +182,15 @@
                         @endforeach
                     </select>
 
+                    <button
+                        type="button"
+                        wire:click="openRoomUnlockModal"
+                        class="lk-dm-btn"
+                        title="Aktifkan atau cabut Mode Khusus untuk semua PC aktif dalam 1 ruangan"
+                    >
+                        🔓 Mode Khusus Ruangan
+                    </button>
+
                     <input
                         type="text"
                         wire:model.live.debounce.300ms="deviceSearch"
@@ -252,6 +261,19 @@
                                             @else
                                                 <span class="lk-dm-badge lk-dm-badge-muted">Offline</span>
                                             @endif
+
+                                            @if ($dc->isUnlockActive())
+                                                <div style="margin-top:0.3rem;">
+                                                    <span class="lk-dm-badge lk-dm-badge-amber" style="white-space:normal;">
+                                                        @if ($dc->unlock_mode === \App\Models\DeviceClient::UNLOCK_MODE_EVENT)
+                                                            🔓 Agenda: {{ $dc->unlock_borrower_name }} (s/d {{ $dc->unlock_until?->format('d M H:i') }})
+                                                        @else
+                                                            🔓 Dipinjam: {{ $dc->unlock_borrower_name }} (s/d {{ $dc->unlock_until?->format('d M H:i') }})
+                                                        @endif
+                                                    </span>
+                                                </div>
+                                            @endif
+
                                             <div class="lk-dm-sub" style="margin-top:0.25rem;">
                                                 {{ $dc->last_seen_at ? $dc->last_seen_at->diffForHumans() : 'Belum pernah sync' }}
                                             </div>
@@ -288,6 +310,14 @@
                                         </td>
                                         <td>
                                             <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+                                                <button
+                                                    type="button"
+                                                    wire:click="openUnlockModal({{ $dc->id }})"
+                                                    class="lk-dm-btn lk-dm-btn-sm"
+                                                >
+                                                    🔓 Mode Khusus
+                                                </button>
+
                                                 @if ($canManageSensitive)
                                                     <button
                                                         type="button"
@@ -435,8 +465,18 @@
                                             <div class="lk-dm-sub" style="margin-top:0.2rem;">{{ $s->sync_source }}</div>
                                         </td>
                                         <td>
-                                            <span class="lk-dm-badge {{ $s->end_reason === 'active' ? 'lk-dm-badge-success' : ($s->end_reason === 'unclean_recovery' ? 'lk-dm-badge-amber' : 'lk-dm-badge-muted') }}">
-                                                {{ $s->end_reason }}
+                                            @php
+                                                $endReasonLabel = $s->end_reason === \App\Models\DeviceUsageSession::END_REASON_UNLOCK_EXPIRED
+                                                    ? 'Mode Khusus Selesai'
+                                                    : $s->end_reason;
+                                                $endReasonClass = match ($s->end_reason) {
+                                                    'active' => 'lk-dm-badge-success',
+                                                    'unclean_recovery', 'unlock_expired' => 'lk-dm-badge-amber',
+                                                    default => 'lk-dm-badge-muted',
+                                                };
+                                            @endphp
+                                            <span class="lk-dm-badge {{ $endReasonClass }}">
+                                                {{ $endReasonLabel }}
                                             </span>
                                         </td>
                                         <td>
@@ -792,6 +832,225 @@
     @endif
 
     {{-- ============================================================= --}}
+    {{-- MODAL: MODE KHUSUS / UNLOCK PER-PC                            --}}
+    {{-- ============================================================= --}}
+    @if ($showUnlockModal)
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeUnlockModal">
+            <div class="lk-dm-modal">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">🔓 Mode Khusus / Unlock Terjadwal — {{ $unlockClientLabel }}</h3>
+                        <p class="lk-dm-sub">Melewati layar check-in otomatis sampai batas waktu berakhir (tetap berjalan offline, level tracking perangkat tetap aktif).</p>
+                    </div>
+                    <button type="button" wire:click="closeUnlockModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="saveDeviceUnlock" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <div class="lk-dm-form-grid">
+                        <label class="lk-dm-field">
+                            <span>Jenis Mode Khusus *</span>
+                            <select wire:model="unlockMode" class="lk-dm-select">
+                                <option value="assigned">Dipinjam / Pengguna Tetap</option>
+                                <option value="event">Agenda Umum / TKA</option>
+                            </select>
+                            @error('unlockMode') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+
+                        <label class="lk-dm-field">
+                            <span>Nama Pengguna / Nama Agenda *</span>
+                            <input
+                                type="text"
+                                wire:model="unlockBorrowerName"
+                                maxlength="150"
+                                placeholder="cth: Budi Santoso / Ujian TKA Sesi 1"
+                                class="lk-dm-input"
+                            />
+                            @error('unlockBorrowerName') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+                    </div>
+
+                    <div class="lk-dm-form-grid">
+                        <label class="lk-dm-field">
+                            <span>Kelas / Grup (Opsional)</span>
+                            <input
+                                type="text"
+                                wire:model="unlockBorrowerGroup"
+                                maxlength="80"
+                                placeholder="cth: GURU / XII TJKT A / AGENDA UMUM"
+                                class="lk-dm-input"
+                            />
+                            @error('unlockBorrowerGroup') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+
+                        <label class="lk-dm-field">
+                            <span>Catatan / Keperluan (Opsional)</span>
+                            <input
+                                type="text"
+                                wire:model="unlockNote"
+                                maxlength="255"
+                                placeholder="cth: Dipinjam untuk rapat / TKA Gelombang 1"
+                                class="lk-dm-input"
+                            />
+                            @error('unlockNote') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+                    </div>
+
+                    <div class="lk-dm-field">
+                        <span>Berlaku Sampai *</span>
+                        <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.35rem;">
+                            <button type="button" wire:click="applyUnlockPreset(2)" class="lk-dm-btn lk-dm-btn-sm">2 Jam</button>
+                            <button type="button" wire:click="applyUnlockPreset(4)" class="lk-dm-btn lk-dm-btn-sm">4 Jam</button>
+                            <button type="button" wire:click="applyUnlockPreset(8)" class="lk-dm-btn lk-dm-btn-sm">8 Jam</button>
+                            <button type="button" wire:click="applyUnlockPreset(24)" class="lk-dm-btn lk-dm-btn-sm">1 Hari</button>
+                            <button type="button" wire:click="applyUnlockPreset(72)" class="lk-dm-btn lk-dm-btn-sm">3 Hari</button>
+                            <button type="button" wire:click="applyUnlockPreset(168)" class="lk-dm-btn lk-dm-btn-sm">7 Hari</button>
+                        </div>
+                        <input type="datetime-local" wire:model="unlockUntil" class="lk-dm-input" />
+                        @error('unlockUntil') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-top:0.25rem;">
+                        <div>
+                            @if ($unlockCurrentlyActive)
+                                <button
+                                    type="button"
+                                    wire:click="clearDeviceUnlock"
+                                    wire:confirm="Cabut Mode Khusus pada perangkat ini dan kembalikan ke check-in normal?"
+                                    class="lk-dm-btn lk-dm-btn-danger"
+                                >
+                                    Cabut Mode Khusus
+                                </button>
+                            @endif
+                        </div>
+                        <div style="display:flex;gap:0.5rem;">
+                            <button type="button" wire:click="closeUnlockModal" class="lk-dm-btn">Batal</button>
+                            <button type="submit" class="lk-dm-btn lk-dm-btn-primary">Aktifkan Mode Khusus</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
+    {{-- MODAL: MODE KHUSUS MASSAL 1 RUANGAN                           --}}
+    {{-- ============================================================= --}}
+    @if ($showRoomUnlockModal)
+        @php
+            $selectedRoomCount = $roomUnlockLocationId !== ''
+                ? ($roomActiveCounts[(int) $roomUnlockLocationId] ?? 0)
+                : null;
+        @endphp
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeRoomUnlockModal">
+            <div class="lk-dm-modal">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">🔓 Mode Khusus Massal 1 Ruangan</h3>
+                        <p class="lk-dm-sub">Terapkan atau cabut Mode Khusus sekaligus untuk seluruh PC aktif di 1 ruangan (cocok untuk TKA / ujian / pelatihan).</p>
+                    </div>
+                    <button type="button" wire:click="closeRoomUnlockModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="saveRoomUnlock" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <div class="lk-dm-form-grid">
+                        <label class="lk-dm-field">
+                            <span>Ruangan *</span>
+                            <select wire:model.live="roomUnlockLocationId" class="lk-dm-select">
+                                <option value="">-- Pilih Ruangan --</option>
+                                @foreach ($locations as $loc)
+                                    <option value="{{ $loc->id }}">
+                                        {{ $loc->label }} ({{ $roomActiveCounts[$loc->id] ?? 0 }} PC aktif)
+                                    </option>
+                                @endforeach
+                            </select>
+                            @if ($selectedRoomCount !== null)
+                                <span class="lk-dm-sub" style="margin:0;">Target: <strong>{{ $selectedRoomCount }} PC aktif</strong> di ruangan ini.</span>
+                            @endif
+                            @error('roomUnlockLocationId') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+
+                        <label class="lk-dm-field">
+                            <span>Jenis Mode Khusus *</span>
+                            <select wire:model="roomUnlockMode" class="lk-dm-select">
+                                <option value="event">Agenda Umum / TKA</option>
+                                <option value="assigned">Dipinjam / Pengguna Tetap</option>
+                            </select>
+                            @error('roomUnlockMode') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+                    </div>
+
+                    <div class="lk-dm-form-grid">
+                        <label class="lk-dm-field">
+                            <span>Nama Agenda / Pengguna *</span>
+                            <input
+                                type="text"
+                                wire:model="roomUnlockBorrowerName"
+                                maxlength="150"
+                                placeholder="cth: TKA Gelombang 1 / Tryout ANBK"
+                                class="lk-dm-input"
+                            />
+                            @error('roomUnlockBorrowerName') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+
+                        <label class="lk-dm-field">
+                            <span>Grup (Opsional)</span>
+                            <input
+                                type="text"
+                                wire:model="roomUnlockBorrowerGroup"
+                                maxlength="80"
+                                placeholder="AGENDA UMUM"
+                                class="lk-dm-input"
+                            />
+                            @error('roomUnlockBorrowerGroup') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                        </label>
+                    </div>
+
+                    <label class="lk-dm-field">
+                        <span>Catatan / Keperluan (Opsional)</span>
+                        <input
+                            type="text"
+                            wire:model="roomUnlockNote"
+                            maxlength="255"
+                            placeholder="cth: Sesi 1–2 Ruang Lab TJKT"
+                            class="lk-dm-input"
+                        />
+                        @error('roomUnlockNote') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </label>
+
+                    <div class="lk-dm-field">
+                        <span>Berlaku Sampai *</span>
+                        <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.35rem;">
+                            <button type="button" wire:click="applyRoomUnlockPreset(2)" class="lk-dm-btn lk-dm-btn-sm">2 Jam</button>
+                            <button type="button" wire:click="applyRoomUnlockPreset(4)" class="lk-dm-btn lk-dm-btn-sm">4 Jam</button>
+                            <button type="button" wire:click="applyRoomUnlockPreset(8)" class="lk-dm-btn lk-dm-btn-sm">8 Jam</button>
+                            <button type="button" wire:click="applyRoomUnlockPreset(24)" class="lk-dm-btn lk-dm-btn-sm">1 Hari</button>
+                            <button type="button" wire:click="applyRoomUnlockPreset(72)" class="lk-dm-btn lk-dm-btn-sm">3 Hari</button>
+                            <button type="button" wire:click="applyRoomUnlockPreset(168)" class="lk-dm-btn lk-dm-btn-sm">7 Hari</button>
+                        </div>
+                        <input type="datetime-local" wire:model="roomUnlockUntil" class="lk-dm-input" />
+                        @error('roomUnlockUntil') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-top:0.25rem;">
+                        <button
+                            type="button"
+                            wire:click="clearRoomUnlock"
+                            wire:confirm="Cabut Mode Khusus untuk SEMUA PC aktif di ruangan terpilih?"
+                            class="lk-dm-btn lk-dm-btn-danger"
+                        >
+                            Cabut Mode Khusus Ruangan Ini
+                        </button>
+                        <div style="display:flex;gap:0.5rem;">
+                            <button type="button" wire:click="closeRoomUnlockModal" class="lk-dm-btn">Batal</button>
+                            <button type="submit" class="lk-dm-btn lk-dm-btn-primary">Aktifkan Semua PC di Ruangan</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
     {{-- MODAL: DETAIL SESI PEMAKAIAN                                  --}}
     {{-- ============================================================= --}}
     @if ($detailSession)
@@ -827,7 +1086,7 @@
                     <div>
                         <div class="lk-dm-sub">Durasi &amp; Level</div>
                         <strong>{{ $detailSession->duration_minutes }} menit (Lv {{ $detailSession->tracking_level }})</strong>
-                        <div class="lk-dm-sub">Sumber: {{ $detailSession->sync_source }} · Alasan: {{ $detailSession->end_reason }}</div>
+                        <div class="lk-dm-sub">Sumber: {{ $detailSession->sync_source }} · Alasan: {{ $detailSession->end_reason === \App\Models\DeviceUsageSession::END_REASON_UNLOCK_EXPIRED ? 'Mode Khusus Selesai' : $detailSession->end_reason }}</div>
                     </div>
                 </div>
 

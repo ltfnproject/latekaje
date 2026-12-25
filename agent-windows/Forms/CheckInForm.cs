@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using LatekajeAgent.Models;
 using LatekajeAgent.Services;
@@ -20,11 +21,16 @@ namespace LatekajeAgent.Forms
         private const int CardWidth = 500;
 
         private readonly LocalDatabase _db;
+        private readonly Func<Task>? _onCheckStatusAsync;
         private DeviceInfo _device;
         private AgentPolicy _policy;
         private bool _isOnline;
         private bool _allowClose;
+        private bool _isCheckingStatus;
 
+        private readonly Panel _topToolsPanel;
+        private readonly Button _btnWifi;
+        private readonly Button _btnCheckStatus;
         private readonly Panel _cardPanel;
         private readonly Label _lblUnitTitle;
         private readonly Label _lblUnitSub;
@@ -46,12 +52,18 @@ namespace LatekajeAgent.Forms
         public CheckInSelection? Selection { get; private set; }
         public bool DeferredByUser { get; private set; }
 
-        public CheckInForm(LocalDatabase db, DeviceInfo device, AgentPolicy policy, bool isOnline)
+        public CheckInForm(
+            LocalDatabase db,
+            DeviceInfo device,
+            AgentPolicy policy,
+            bool isOnline,
+            Func<Task>? onCheckStatusAsync = null)
         {
             _db = db;
             _device = device;
             _policy = policy;
             _isOnline = isOnline;
+            _onCheckStatusAsync = onCheckStatusAsync;
 
             Text = "LATEKAJE Lab Agent — Check-in Pengguna";
             StartPosition = FormStartPosition.CenterScreen;
@@ -60,6 +72,47 @@ namespace LatekajeAgent.Forms
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             Icon = IconHelper.CreateStatusIcon(isOnline, false);
             DoubleBuffered = true;
+
+            // Tombol utilitas kanan-atas pada backdrop gelap (#0F172A)
+            _topToolsPanel = new Panel
+            {
+                Size = new Size(276, 36),
+                BackColor = Color.Transparent,
+                Visible = false,
+            };
+
+            _btnWifi = new Button
+            {
+                Text = "📶 Wi-Fi",
+                Location = new Point(0, 0),
+                Size = new Size(106, 34),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.FromArgb(241, 245, 249),
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+            };
+            _btnWifi.FlatAppearance.BorderSize = 1;
+            _btnWifi.FlatAppearance.BorderColor = Color.FromArgb(71, 85, 105);
+            _btnWifi.Click += async (_, _) => await OpenWifiDialogAsync();
+
+            _btnCheckStatus = new Button
+            {
+                Text = "🔄 Cek Status",
+                Location = new Point(116, 0),
+                Size = new Size(160, 34),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.FromArgb(241, 245, 249),
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+            };
+            _btnCheckStatus.FlatAppearance.BorderSize = 1;
+            _btnCheckStatus.FlatAppearance.BorderColor = Color.FromArgb(71, 85, 105);
+            _btnCheckStatus.Click += async (_, _) => await TriggerCheckStatusAsync();
+
+            _topToolsPanel.Controls.Add(_btnWifi);
+            _topToolsPanel.Controls.Add(_btnCheckStatus);
 
             _cardPanel = new Panel
             {
@@ -323,6 +376,7 @@ namespace LatekajeAgent.Forms
             _cardPanel.Controls.Add(_btnTechMode);
             _cardPanel.Controls.Add(_btnDefer);
 
+            Controls.Add(_topToolsPanel);
             Controls.Add(_cardPanel);
 
             FormClosing += CheckInForm_FormClosing;
@@ -364,6 +418,65 @@ namespace LatekajeAgent.Forms
             if (reloadDirectory || _matchedMember == null)
             {
                 LookupExactIdentifier(_txtIdentifier.Text);
+            }
+        }
+
+        public void CloseForUnlock()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(CloseForUnlock));
+                return;
+            }
+
+            _allowClose = true;
+            DialogResult = DialogResult.Cancel;
+            Close();
+        }
+
+        private async Task OpenWifiDialogAsync()
+        {
+            using var wifiDlg = new WifiConnectForm();
+            DialogResult dr = wifiDlg.ShowDialog(this);
+            if (dr == DialogResult.OK && !IsDisposed)
+            {
+                await TriggerCheckStatusAsync();
+            }
+        }
+
+        private async Task TriggerCheckStatusAsync()
+        {
+            if (_isCheckingStatus || _onCheckStatusAsync == null || IsDisposed)
+            {
+                return;
+            }
+
+            _isCheckingStatus = true;
+            _btnCheckStatus.Enabled = false;
+            _btnWifi.Enabled = false;
+            _btnCheckStatus.Text = "Mengecek server...";
+
+            try
+            {
+                await _onCheckStatusAsync();
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _isCheckingStatus = false;
+                if (!IsDisposed)
+                {
+                    _btnCheckStatus.Text = "🔄 Cek Status";
+                    _btnCheckStatus.Enabled = true;
+                    _btnWifi.Enabled = true;
+                }
             }
         }
 
@@ -415,6 +528,7 @@ namespace LatekajeAgent.Forms
                 ShowInTaskbar = true;
                 BackColor = Color.FromArgb(15, 23, 42);
                 _cardPanel.BorderStyle = BorderStyle.FixedSingle;
+                _topToolsPanel.Visible = true;
                 WindowState = FormWindowState.Maximized;
                 CenterCard();
             }
@@ -429,6 +543,7 @@ namespace LatekajeAgent.Forms
                 ShowInTaskbar = true;
                 BackColor = Color.FromArgb(248, 250, 252);
                 _cardPanel.BorderStyle = BorderStyle.None;
+                _topToolsPanel.Visible = false;
                 ClientSize = new Size(CardWidth, cardHeight);
                 _cardPanel.Location = new Point(0, 0);
                 CenterToScreen();
@@ -446,6 +561,8 @@ namespace LatekajeAgent.Forms
             int left = Math.Max(0, (ClientSize.Width - _cardPanel.Width) / 2);
             int top = Math.Max(0, (ClientSize.Height - _cardPanel.Height) / 2);
             _cardPanel.Location = new Point(left, top);
+            _topToolsPanel.Location = new Point(Math.Max(16, ClientSize.Width - _topToolsPanel.Width - 20), 18);
+            _topToolsPanel.BringToFront();
         }
 
         private void LookupExactIdentifier(string rawInput)

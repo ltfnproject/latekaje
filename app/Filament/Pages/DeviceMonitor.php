@@ -73,6 +73,40 @@ class DeviceMonitor extends Page
 
     public bool $editIsActive = true;
 
+    // Tab 1: Mode Khusus / Unlock Per-PC Modal (Superadmin, KKK, Toolman)
+    public bool $showUnlockModal = false;
+
+    public ?int $unlockClientId = null;
+
+    public string $unlockClientLabel = '';
+
+    public bool $unlockCurrentlyActive = false;
+
+    public string $unlockMode = DeviceClient::UNLOCK_MODE_ASSIGNED;
+
+    public string $unlockBorrowerName = '';
+
+    public string $unlockBorrowerGroup = '';
+
+    public string $unlockNote = '';
+
+    public string $unlockUntil = '';
+
+    // Tab 1: Mode Khusus Massal 1 Ruangan Modal (Superadmin, KKK, Toolman)
+    public bool $showRoomUnlockModal = false;
+
+    public string $roomUnlockLocationId = '';
+
+    public string $roomUnlockMode = DeviceClient::UNLOCK_MODE_EVENT;
+
+    public string $roomUnlockBorrowerName = '';
+
+    public string $roomUnlockBorrowerGroup = 'AGENDA UMUM';
+
+    public string $roomUnlockNote = '';
+
+    public string $roomUnlockUntil = '';
+
     // Tab 1: One-time ready package banner
     /** @var array<string, mixed>|null */
     public ?array $readyPackage = null;
@@ -446,6 +480,261 @@ class DeviceMonitor extends Page
             ->send();
     }
 
+    public function openUnlockModal(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $isActive = $client->isUnlockActive();
+
+        $this->unlockClientId = $client->id;
+        $this->unlockClientLabel = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+        $this->unlockCurrentlyActive = $isActive;
+        $this->unlockMode = $isActive && in_array($client->unlock_mode, [DeviceClient::UNLOCK_MODE_ASSIGNED, DeviceClient::UNLOCK_MODE_EVENT], true)
+            ? (string) $client->unlock_mode
+            : DeviceClient::UNLOCK_MODE_ASSIGNED;
+        $this->unlockBorrowerName = $isActive ? (string) $client->unlock_borrower_name : '';
+        $this->unlockBorrowerGroup = $isActive ? (string) ($client->unlock_borrower_group ?? '') : '';
+        $this->unlockNote = $isActive ? (string) ($client->unlock_note ?? '') : '';
+        $this->unlockUntil = $isActive && $client->unlock_until
+            ? $client->unlock_until->format('Y-m-d\TH:i')
+            : now()->addHours(4)->format('Y-m-d\TH:i');
+
+        $this->resetValidation();
+        $this->showUnlockModal = true;
+    }
+
+    public function closeUnlockModal(): void
+    {
+        $this->showUnlockModal = false;
+        $this->unlockClientId = null;
+        $this->unlockCurrentlyActive = false;
+    }
+
+    public function applyUnlockPreset(int $hours): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+        $safeHours = max(1, min(720, $hours));
+        $this->unlockUntil = now()->addHours($safeHours)->format('Y-m-d\TH:i');
+    }
+
+    public function saveDeviceUnlock(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->validate([
+            'unlockMode' => ['required', 'in:assigned,event'],
+            'unlockBorrowerName' => ['required', 'string', 'max:150'],
+            'unlockBorrowerGroup' => ['nullable', 'string', 'max:80'],
+            'unlockNote' => ['nullable', 'string', 'max:255'],
+            'unlockUntil' => ['required', 'date', 'after:now'],
+        ], [
+            'unlockBorrowerName.required' => 'Nama pengguna atau nama agenda wajib diisi.',
+            'unlockUntil.required' => 'Batas waktu Berlaku Sampai wajib diisi.',
+            'unlockUntil.after' => 'Batas waktu Berlaku Sampai harus berada di masa depan.',
+        ]);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail((int) $this->unlockClientId);
+        $until = Carbon::parse($this->unlockUntil);
+
+        $client->update([
+            'unlock_mode' => $this->unlockMode,
+            'unlock_borrower_name' => trim($this->unlockBorrowerName),
+            'unlock_borrower_group' => filled($this->unlockBorrowerGroup) ? trim($this->unlockBorrowerGroup) : null,
+            'unlock_note' => filled($this->unlockNote) ? trim($this->unlockNote) : null,
+            'unlock_until' => $until,
+        ]);
+
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+        $modeLabel = $this->unlockMode === DeviceClient::UNLOCK_MODE_EVENT ? 'Agenda Umum / TKA' : 'Dipinjam / Pengguna Tetap';
+
+        ActivityLogger::log(
+            'device_client.unlock_enabled',
+            "Mengaktifkan Mode Khusus ({$modeLabel}) untuk {$label} — {$client->unlock_borrower_name} s/d {$until->format('d M Y H:i')}",
+            $client,
+            [
+                'unlock_mode' => $client->unlock_mode,
+                'unlock_borrower_name' => $client->unlock_borrower_name,
+                'unlock_borrower_group' => $client->unlock_borrower_group,
+                'unlock_note' => $client->unlock_note,
+                'unlock_until' => $until->toIso8601String(),
+            ],
+        );
+
+        $this->closeUnlockModal();
+
+        Notification::make()
+            ->title('Mode Khusus Diaktifkan')
+            ->body("{$label} dibuka untuk {$client->unlock_borrower_name} hingga {$until->format('d M H:i')}.")
+            ->success()
+            ->send();
+    }
+
+    public function clearDeviceUnlock(?int $deviceClientId = null): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $targetId = $deviceClientId ?? $this->unlockClientId;
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail((int) $targetId);
+        $prevName = $client->unlock_borrower_name;
+        $prevMode = $client->unlock_mode;
+
+        $client->clearUnlock();
+
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_client.unlock_cleared',
+            "Mencabut Mode Khusus pada {$label}",
+            $client,
+            [
+                'previous_mode' => $prevMode,
+                'previous_borrower_name' => $prevName,
+            ],
+        );
+
+        $this->closeUnlockModal();
+
+        Notification::make()
+            ->title('Mode Khusus Dicabut')
+            ->body("{$label} kembali ke mode check-in normal.")
+            ->success()
+            ->send();
+    }
+
+    public function openRoomUnlockModal(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->roomUnlockLocationId = $this->deviceLocationId;
+        $this->roomUnlockMode = DeviceClient::UNLOCK_MODE_EVENT;
+        $this->roomUnlockBorrowerName = '';
+        $this->roomUnlockBorrowerGroup = 'AGENDA UMUM';
+        $this->roomUnlockNote = '';
+        $this->roomUnlockUntil = now()->addHours(4)->format('Y-m-d\TH:i');
+
+        $this->resetValidation();
+        $this->showRoomUnlockModal = true;
+    }
+
+    public function closeRoomUnlockModal(): void
+    {
+        $this->showRoomUnlockModal = false;
+    }
+
+    public function applyRoomUnlockPreset(int $hours): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+        $safeHours = max(1, min(720, $hours));
+        $this->roomUnlockUntil = now()->addHours($safeHours)->format('Y-m-d\TH:i');
+    }
+
+    public function saveRoomUnlock(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->validate([
+            'roomUnlockLocationId' => ['required', 'integer', 'exists:locations,id'],
+            'roomUnlockMode' => ['required', 'in:assigned,event'],
+            'roomUnlockBorrowerName' => ['required', 'string', 'max:150'],
+            'roomUnlockBorrowerGroup' => ['nullable', 'string', 'max:80'],
+            'roomUnlockNote' => ['nullable', 'string', 'max:255'],
+            'roomUnlockUntil' => ['required', 'date', 'after:now'],
+        ], [
+            'roomUnlockLocationId.required' => 'Pilih ruangan terlebih dahulu.',
+            'roomUnlockBorrowerName.required' => 'Nama agenda atau pengguna wajib diisi.',
+            'roomUnlockUntil.required' => 'Batas waktu Berlaku Sampai wajib diisi.',
+            'roomUnlockUntil.after' => 'Batas waktu Berlaku Sampai harus berada di masa depan.',
+        ]);
+
+        $locId = (int) $this->roomUnlockLocationId;
+        $location = Location::query()->findOrFail($locId);
+        $until = Carbon::parse($this->roomUnlockUntil);
+
+        $borrowerName = trim($this->roomUnlockBorrowerName);
+        $borrowerGroup = filled($this->roomUnlockBorrowerGroup) ? trim($this->roomUnlockBorrowerGroup) : null;
+        $note = filled($this->roomUnlockNote) ? trim($this->roomUnlockNote) : null;
+
+        $affected = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId))
+            ->update([
+                'unlock_mode' => $this->roomUnlockMode,
+                'unlock_borrower_name' => $borrowerName,
+                'unlock_borrower_group' => $borrowerGroup,
+                'unlock_note' => $note,
+                'unlock_until' => $until,
+            ]);
+
+        ActivityLogger::log(
+            'device_client.room_unlock_enabled',
+            "Mengaktifkan Mode Khusus massal di {$location->label} ({$affected} PC aktif) — {$borrowerName} s/d {$until->format('d M Y H:i')}",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+                'unlock_mode' => $this->roomUnlockMode,
+                'unlock_borrower_name' => $borrowerName,
+                'unlock_borrower_group' => $borrowerGroup,
+                'unlock_note' => $note,
+                'unlock_until' => $until->toIso8601String(),
+            ],
+        );
+
+        $this->closeRoomUnlockModal();
+
+        Notification::make()
+            ->title('Mode Khusus Ruangan Diaktifkan')
+            ->body("{$affected} PC aktif di {$location->label} dibuka untuk {$borrowerName} s/d {$until->format('d M H:i')}.")
+            ->success()
+            ->send();
+    }
+
+    public function clearRoomUnlock(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->validate([
+            'roomUnlockLocationId' => ['required', 'integer', 'exists:locations,id'],
+        ], [
+            'roomUnlockLocationId.required' => 'Pilih ruangan terlebih dahulu.',
+        ]);
+
+        $locId = (int) $this->roomUnlockLocationId;
+        $location = Location::query()->findOrFail($locId);
+
+        $affected = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId))
+            ->update([
+                'unlock_mode' => null,
+                'unlock_borrower_name' => null,
+                'unlock_borrower_group' => null,
+                'unlock_note' => null,
+                'unlock_until' => null,
+            ]);
+
+        ActivityLogger::log(
+            'device_client.room_unlock_cleared',
+            "Mencabut Mode Khusus massal di {$location->label} ({$affected} PC aktif)",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+            ],
+        );
+
+        $this->closeRoomUnlockModal();
+
+        Notification::make()
+            ->title('Mode Khusus Ruangan Dicabut')
+            ->body("{$affected} PC aktif di {$location->label} kembali ke mode check-in normal.")
+            ->success()
+            ->send();
+    }
+
     public function openSessionDetail(int $sessionId): void
     {
         abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
@@ -717,9 +1006,24 @@ class DeviceMonitor extends Page
         $currentRelease = DeviceAgentReleaseService::currentRelease();
         $hasTechnicianPin = filled(Setting::get('agent_technician_pin_hash', ''));
 
+        // Hitung jumlah PC aktif per ruangan untuk modal Mode Khusus Massal
+        $roomActiveCounts = [];
+        if ($this->showRoomUnlockModal) {
+            $roomActiveCounts = DeviceClient::query()
+                ->join('asset_items', 'asset_items.id', '=', 'device_clients.asset_item_id')
+                ->where('device_clients.is_active', true)
+                ->whereNotNull('asset_items.location_id')
+                ->selectRaw('asset_items.location_id as loc_id, COUNT(*) as cnt')
+                ->groupBy('asset_items.location_id')
+                ->pluck('cnt', 'loc_id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+        }
+
         return [
             'canManageSensitive' => $canManageSensitive,
             'locations' => $locations,
+            'roomActiveCounts' => $roomActiveCounts,
             'kpi' => [
                 'total' => $totalDevices,
                 'active' => $activeCount,

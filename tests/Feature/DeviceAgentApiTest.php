@@ -653,4 +653,74 @@ class DeviceAgentApiTest extends TestCase
         $this->assertStringContainsString('no-store', $cacheControl);
         $this->assertSame($validBinary, $dlResp->streamedContent());
     }
+
+    public function test_bootstrap_returns_unlock_policy_when_active_and_null_when_unset_or_expired(): void
+    {
+        $device = $this->createPairedDevice();
+
+        // 1. Belum diset -> policy.unlock = null
+        $this->withToken($device['token'])
+            ->getJson('/api/device/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('policy.unlock', null);
+
+        // 2. Aktif di masa depan -> policy.unlock terisi lengkap
+        $until = now()->addHours(4)->startOfMinute();
+        $device['client']->update([
+            'unlock_mode' => DeviceClient::UNLOCK_MODE_ASSIGNED,
+            'unlock_borrower_name' => 'Budi Guru TJKT',
+            'unlock_borrower_group' => 'GURU',
+            'unlock_note' => 'Dipinjam untuk rapat kurikulum',
+            'unlock_until' => $until,
+        ]);
+
+        $this->withToken($device['token'])
+            ->getJson('/api/device/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('policy.unlock.active', true)
+            ->assertJsonPath('policy.unlock.mode', 'assigned')
+            ->assertJsonPath('policy.unlock.borrower_name', 'Budi Guru TJKT')
+            ->assertJsonPath('policy.unlock.borrower_group', 'GURU')
+            ->assertJsonPath('policy.unlock.note', 'Dipinjam untuk rapat kurikulum')
+            ->assertJsonPath('policy.unlock.until', $until->toIso8601String());
+
+        // 3. Sudah expired -> policy.unlock = null
+        $device['client']->update([
+            'unlock_until' => now()->subMinute(),
+        ]);
+
+        $this->withToken($device['token'])
+            ->getJson('/api/device/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('policy.unlock', null);
+    }
+
+    public function test_sessions_sync_accepts_unlock_expired_end_reason(): void
+    {
+        $device = $this->createPairedDevice();
+        $sessionUuid = (string) Str::uuid();
+
+        $this->withToken($device['token'])
+            ->postJson('/api/device/sessions/sync', [
+                'sessions' => [[
+                    'session_uuid' => $sessionUuid,
+                    'borrower_name' => 'TKA Gelombang 1',
+                    'borrower_group' => 'AGENDA UMUM',
+                    'purpose' => '[Mode Khusus] Ujian TKA',
+                    'tracking_level' => 2,
+                    'started_at' => now()->subHours(2)->toIso8601String(),
+                    'ended_at' => now()->toIso8601String(),
+                    'duration_minutes' => 120,
+                    'end_reason' => DeviceUsageSession::END_REASON_UNLOCK_EXPIRED,
+                    'sync_source' => DeviceUsageSession::SYNC_SOURCE_OFFLINE,
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('accepted_uuids.0', $sessionUuid);
+
+        $saved = DeviceUsageSession::where('session_uuid', $sessionUuid)->firstOrFail();
+        $this->assertSame(DeviceUsageSession::END_REASON_UNLOCK_EXPIRED, $saved->end_reason);
+        $this->assertSame('TKA Gelombang 1', $saved->borrower_name);
+    }
 }

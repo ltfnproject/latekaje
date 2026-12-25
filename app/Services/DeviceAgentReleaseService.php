@@ -565,7 +565,7 @@ PS1;
             '4. Setelah selesai, hapus folder sementara & file ZIP agar token tidak tertinggal.',
             '',
             'Auto-Update Otomatis:',
-            '- Mulai v1.1.0, PC akan mengunduh versi terbaru secara otomatis di latar belakang',
+            '- Mulai v1.2.0, PC akan mengunduh versi terbaru secara otomatis di latar belakang',
             '  dan memasangnya secara otomatis setiap kali Windows dinyalakan ulang.',
             '',
         ]);
@@ -646,7 +646,7 @@ PS1;
             '1. Ekstrak seluruh isi file ZIP ini ke folder sementara.',
             '2. Double-click file PASANG-LATEKAJE.bat.',
             '3. Klik YES pada jendela UAC dan tunggu hingga muncul pesan Selesai.',
-            '4. Setelah terpasang v1.1.0+, update berikutnya akan berjalan otomatis saat PC restart.',
+            '4. Setelah terpasang v1.2.0+, update berikutnya akan berjalan otomatis saat PC restart.',
             '',
         ]);
 

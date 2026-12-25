@@ -40,6 +40,35 @@ namespace LatekajeAgent.Models
         public string Location { get; set; } = "Lab TJKT";
     }
 
+    public sealed class AgentUnlockPolicy
+    {
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+
+        [JsonPropertyName("mode")]
+        public string Mode { get; set; } = string.Empty;
+
+        [JsonPropertyName("borrower_name")]
+        public string BorrowerName { get; set; } = string.Empty;
+
+        [JsonPropertyName("borrower_group")]
+        public string? BorrowerGroup { get; set; }
+
+        [JsonPropertyName("note")]
+        public string? Note { get; set; }
+
+        [JsonPropertyName("until")]
+        public string? Until { get; set; }
+
+        public bool IsCurrentlyActive()
+        {
+            return Active
+                && !string.IsNullOrWhiteSpace(Until)
+                && DateTimeOffset.TryParse(Until, out DateTimeOffset until)
+                && until > DateTimeOffset.UtcNow;
+        }
+    }
+
     public sealed class AgentPolicy
     {
         [JsonPropertyName("tracking_level")]
@@ -59,6 +88,9 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("device_salt")]
         public string? DeviceSalt { get; set; }
+
+        [JsonPropertyName("unlock")]
+        public AgentUnlockPolicy? Unlock { get; set; }
     }
 
     public sealed class ReleaseInfo

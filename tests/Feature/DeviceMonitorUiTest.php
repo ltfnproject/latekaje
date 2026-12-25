@@ -462,4 +462,166 @@ class DeviceMonitorUiTest extends TestCase
             $this->assertNull($result['device_monitor'] ?? null);
         }
     }
+
+    public function test_per_device_unlock_mode_rbac_enable_and_clear(): void
+    {
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        $staff = $this->makeUser('staff');
+        $admin = $this->makeUser('admin');
+        $assistant = $this->makeUser('assistant');
+        $borrower = $this->makeUser('users');
+
+        // 1. Toolman (staff) BOLEH mengaktifkan & mencabut Mode Khusus per-PC
+        $untilStaff = now()->addHours(4)->format('Y-m-d\TH:i');
+        $this->actingAs($staff);
+        Livewire::test(DeviceMonitor::class)
+            ->call('openUnlockModal', $client->id)
+            ->set('unlockMode', DeviceClient::UNLOCK_MODE_ASSIGNED)
+            ->set('unlockBorrowerName', 'Pak Guru Rapat')
+            ->set('unlockBorrowerGroup', 'GURU')
+            ->set('unlockNote', 'Presentasi kurikulum')
+            ->set('unlockUntil', $untilStaff)
+            ->call('saveDeviceUnlock')
+            ->assertHasNoErrors();
+
+        $client->refresh();
+        $this->assertTrue($client->isUnlockActive());
+        $this->assertSame(DeviceClient::UNLOCK_MODE_ASSIGNED, $client->unlock_mode);
+        $this->assertSame('Pak Guru Rapat', $client->unlock_borrower_name);
+
+        // Badge muncul di Tab 1
+        $this->actingAs($staff)
+            ->get('/admin/device-monitor')
+            ->assertOk()
+            ->assertSee('Dipinjam: Pak Guru Rapat');
+
+        // Cabut Mode Khusus oleh Toolman
+        Livewire::test(DeviceMonitor::class)
+            ->call('openUnlockModal', $client->id)
+            ->call('clearDeviceUnlock')
+            ->assertHasNoErrors();
+
+        $client->refresh();
+        $this->assertFalse($client->isUnlockActive());
+        $this->assertNull($client->unlock_mode);
+
+        // 2. KKK (admin) juga BOLEH mengaktifkan Mode Khusus (event)
+        $untilAdmin = now()->addHours(6)->format('Y-m-d\TH:i');
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('openUnlockModal', $client->id)
+            ->set('unlockMode', DeviceClient::UNLOCK_MODE_EVENT)
+            ->set('unlockBorrowerName', 'Ujian TKA Sesi 1')
+            ->set('unlockBorrowerGroup', 'AGENDA UMUM')
+            ->set('unlockUntil', $untilAdmin)
+            ->call('saveDeviceUnlock')
+            ->assertHasNoErrors();
+
+        $client->refresh();
+        $this->assertTrue($client->isUnlockActive());
+        $this->assertSame(DeviceClient::UNLOCK_MODE_EVENT, $client->unlock_mode);
+
+        // 3. Admin Prakerin (assistant) & Peminjam (users) DITOLAK 403
+        foreach ([$assistant, $borrower] as $deniedUser) {
+            $this->actingAs($deniedUser);
+            Livewire::test(DeviceMonitor::class)
+                ->assertForbidden();
+        }
+    }
+
+    public function test_room_bulk_unlock_only_affects_active_devices_in_selected_location(): void
+    {
+        $locA = Location::firstOrCreate(['key' => 'lab_tjkt'], ['label' => 'Lab TJKT']);
+        $locB = Location::firstOrCreate(['key' => 'lab_kkpi'], ['label' => 'Lab KKPI']);
+
+        $makeUnitAt = function (Location $loc, bool $isActive = true): DeviceClient {
+            $suffix = strtoupper(Str::random(6));
+            $asset = Asset::create([
+                'kode_aset' => 'TJKT-PC-RM'.$suffix,
+                'nama_alat' => 'PC Room '.$suffix,
+                'jenis' => 'Komputer',
+                'tracking_mode' => Asset::MODE_SERIALIZED,
+                'stok' => 1,
+            ]);
+            $item = AssetItem::create([
+                'asset_id' => $asset->id,
+                'location_id' => $loc->id,
+                'nomor_seri_atau_qr' => 'TJKT-PC-'.random_int(10000, 99999).$suffix,
+                'kondisi' => 'baik',
+                'status' => AssetItem::STATUS_INSTALLED,
+            ]);
+            $client = DeviceAgentService::registerOrPair($item)['client'];
+            if (! $isActive) {
+                $client->update(['is_active' => false]);
+            }
+
+            return $client->fresh();
+        };
+
+        $clientA1 = $makeUnitAt($locA, true);
+        $clientA2 = $makeUnitAt($locA, true);
+        $clientAInactive = $makeUnitAt($locA, false);
+        $clientB1 = $makeUnitAt($locB, true);
+
+        $staff = $this->makeUser('staff');
+        $until = now()->addHours(8)->format('Y-m-d\TH:i');
+
+        // 1. Aktifkan massal untuk Lab TJKT saja
+        $this->actingAs($staff);
+        Livewire::test(DeviceMonitor::class)
+            ->call('openRoomUnlockModal')
+            ->set('roomUnlockLocationId', (string) $locA->id)
+            ->set('roomUnlockMode', DeviceClient::UNLOCK_MODE_EVENT)
+            ->set('roomUnlockBorrowerName', 'TKA Gelombang 1')
+            ->set('roomUnlockBorrowerGroup', 'AGENDA UMUM')
+            ->set('roomUnlockNote', 'Lab TJKT')
+            ->set('roomUnlockUntil', $until)
+            ->call('saveRoomUnlock')
+            ->assertHasNoErrors();
+
+        $clientA1->refresh();
+        $clientA2->refresh();
+        $clientAInactive->refresh();
+        $clientB1->refresh();
+
+        $this->assertTrue($clientA1->isUnlockActive());
+        $this->assertSame('TKA Gelombang 1', $clientA1->unlock_borrower_name);
+        $this->assertTrue($clientA2->isUnlockActive());
+        $this->assertSame('TKA Gelombang 1', $clientA2->unlock_borrower_name);
+
+        // PC nonaktif di Lab TJKT & PC di Lab KKPI tidak tersentuh
+        $this->assertFalse($clientAInactive->isUnlockActive());
+        $this->assertNull($clientAInactive->unlock_mode);
+        $this->assertFalse($clientB1->isUnlockActive());
+        $this->assertNull($clientB1->unlock_mode);
+
+        // Set unlock di Lab KKPI agar kita bisa verifikasi cabut massal Lab TJKT tidak menyentuh Lab KKPI
+        $clientB1->update([
+            'unlock_mode' => DeviceClient::UNLOCK_MODE_ASSIGNED,
+            'unlock_borrower_name' => 'Pengguna KKPI',
+            'unlock_until' => now()->addHours(3),
+        ]);
+
+        // 2. Cabut massal Lab TJKT
+        Livewire::test(DeviceMonitor::class)
+            ->call('openRoomUnlockModal')
+            ->set('roomUnlockLocationId', (string) $locA->id)
+            ->call('clearRoomUnlock')
+            ->assertHasNoErrors();
+
+        $clientA1->refresh();
+        $clientA2->refresh();
+        $clientB1->refresh();
+
+        $this->assertFalse($clientA1->isUnlockActive());
+        $this->assertNull($clientA1->unlock_mode);
+        $this->assertFalse($clientA2->isUnlockActive());
+        $this->assertNull($clientA2->unlock_mode);
+
+        // Lab KKPI tetap utuh
+        $this->assertTrue($clientB1->isUnlockActive());
+        $this->assertSame('Pengguna KKPI', $clientB1->unlock_borrower_name);
+    }
 }

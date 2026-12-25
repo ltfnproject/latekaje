@@ -13,6 +13,9 @@ class DeviceClient extends Model
     public const LEVEL_TIMELINE = 2;
     public const LEVEL_TIMELINE_DOMAIN = 3;
 
+    public const UNLOCK_MODE_ASSIGNED = 'assigned';
+    public const UNLOCK_MODE_EVENT = 'event';
+
     protected $fillable = [
         'asset_item_id',
         'client_uid',
@@ -30,6 +33,11 @@ class DeviceClient extends Model
         'hardware_alert',
         'last_seen_at',
         'is_active',
+        'unlock_mode',
+        'unlock_borrower_name',
+        'unlock_borrower_group',
+        'unlock_note',
+        'unlock_until',
     ];
 
     protected $hidden = [
@@ -46,6 +54,7 @@ class DeviceClient extends Model
             'hardware_current' => 'array',
             'last_seen_at' => 'datetime',
             'is_active' => 'boolean',
+            'unlock_until' => 'datetime',
         ];
     }
 
@@ -97,5 +106,41 @@ class DeviceClient extends Model
         }
 
         return hash_equals((string) $this->device_token_hash, hash('sha256', $plainToken));
+    }
+
+    public function isUnlockActive(): bool
+    {
+        return filled($this->unlock_mode)
+            && $this->unlock_until !== null
+            && $this->unlock_until->isFuture();
+    }
+
+    /**
+     * @return array{active: bool, mode: string, borrower_name: string, borrower_group: ?string, note: ?string, until: string}|null
+     */
+    public function activeUnlockPayload(): ?array
+    {
+        if (! $this->isUnlockActive()) {
+            return null;
+        }
+
+        return [
+            'active' => true,
+            'mode' => (string) $this->unlock_mode,
+            'borrower_name' => (string) $this->unlock_borrower_name,
+            'borrower_group' => $this->unlock_borrower_group,
+            'note' => $this->unlock_note,
+            'until' => $this->unlock_until->toIso8601String(),
+        ];
+    }
+
+    public function clearUnlock(): void
+    {
+        $this->unlock_mode = null;
+        $this->unlock_borrower_name = null;
+        $this->unlock_borrower_group = null;
+        $this->unlock_note = null;
+        $this->unlock_until = null;
+        $this->save();
     }
 }

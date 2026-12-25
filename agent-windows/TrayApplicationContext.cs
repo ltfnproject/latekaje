@@ -47,6 +47,7 @@ namespace LatekajeAgent
         private SessionRecord? _activeSession;
         private DateTimeOffset? _activeStartedAt;
         private CheckInForm? _openCheckInForm;
+        private bool _isUnlockSession;
         private bool _isShuttingDown;
 
         private sealed class DeviceNotificationWindow : NativeWindow
@@ -156,7 +157,19 @@ namespace LatekajeAgent
 
             // Heartbeat timer every 60 seconds
             _heartbeatTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
-            _heartbeatTimer.Tick += (_, _) => PersistHeartbeat();
+            _heartbeatTimer.Tick += (_, _) =>
+            {
+                PersistHeartbeat();
+                if (_isUnlockSession && !(_policy.Unlock?.IsCurrentlyActive() ?? false))
+                {
+                    EndActiveSession("unlock_expired", triggerSyncAsync: true);
+                    _isUnlockSession = false;
+                    if (_policy.PopupRequired && !_isShuttingDown)
+                    {
+                        ShowCheckInPopup();
+                    }
+                }
+            };
             _heartbeatTimer.Start();
 
             // Auto-sync timer (default 180s, updates dynamically from policy)
@@ -178,9 +191,16 @@ namespace LatekajeAgent
 
             RefreshTrayUi();
 
-            // Jalankan sync awal di background, lalu langsung tampilkan popup check-in lembut
+            // Jalankan sync awal di background; jika Mode Khusus lokal masih aktif, langsung mulai sesi tanpa popup check-in
             _ = Task.Run(async () => await _syncManager.SyncNowAsync());
-            _uiContext.Post(_ => ShowCheckInPopup(), null);
+            if (_policy.Unlock?.IsCurrentlyActive() == true)
+            {
+                _uiContext.Post(_ => StartUnlockSession(_policy.Unlock!), null);
+            }
+            else
+            {
+                _uiContext.Post(_ => ShowCheckInPopup(), null);
+            }
         }
 
         private void OnPolicyAndDeviceUpdated(DeviceInfo device, AgentPolicy policy)
@@ -195,6 +215,29 @@ namespace LatekajeAgent
                 if (_syncTimer.Interval != newIntervalMs)
                 {
                     _syncTimer.Interval = newIntervalMs;
+                }
+
+                bool unlockActive = _policy.Unlock?.IsCurrentlyActive() == true;
+                if (unlockActive)
+                {
+                    if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                    {
+                        _openCheckInForm.CloseForUnlock();
+                    }
+
+                    if (_activeSession == null)
+                    {
+                        StartUnlockSession(_policy.Unlock!);
+                    }
+                }
+                else if (_isUnlockSession)
+                {
+                    EndActiveSession("normal", triggerSyncAsync: true);
+                    _isUnlockSession = false;
+                    if (_policy.PopupRequired && !_isShuttingDown)
+                    {
+                        ShowCheckInPopup();
+                    }
                 }
 
                 RefreshTrayUi();
@@ -237,9 +280,18 @@ namespace LatekajeAgent
             bool isOnline = _syncManager.IsOnline;
 
             _miUnit.Text = $"Unit: {_device.AssetName} ({_device.AssetQr})";
-            _miUser.Text = hasSession
-                ? $"Pengguna: {_activeSession!.BorrowerName} ({_activeSession.BorrowerCode ?? "-"})"
-                : "Pengguna: Belum Check-in";
+            if (hasSession && _isUnlockSession)
+            {
+                _miUser.Text = $"Mode Khusus: {_activeSession!.BorrowerName}";
+            }
+            else if (hasSession)
+            {
+                _miUser.Text = $"Pengguna: {_activeSession!.BorrowerName} ({_activeSession.BorrowerCode ?? "-"})";
+            }
+            else
+            {
+                _miUser.Text = "Pengguna: Belum Check-in";
+            }
             _miDuration.Text = hasSession
                 ? $"Durasi: {_activeSession!.DurationMinutes} menit"
                 : "Durasi: Menunggu Check-in";
@@ -254,7 +306,9 @@ namespace LatekajeAgent
             _notifyIcon.Icon = IconHelper.CreateStatusIcon(isOnline, hasSession);
             oldIcon?.Dispose();
 
-            string userLabel = hasSession ? _activeSession!.BorrowerName : "Menunggu Check-in";
+            string userLabel = hasSession
+                ? (_isUnlockSession ? $"Mode Khusus: {_activeSession!.BorrowerName}" : _activeSession!.BorrowerName)
+                : "Menunggu Check-in";
             string connLabel = isOnline ? "Online" : "Offline";
             string tooltip = $"LATEKAJE Agent — {userLabel} · {connLabel}";
             _notifyIcon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 60) + "..." : tooltip;
@@ -271,7 +325,12 @@ namespace LatekajeAgent
                 return;
             }
 
-            using var form = new CheckInForm(_db, _device, _policy, _syncManager.IsOnline);
+            using var form = new CheckInForm(
+                _db,
+                _device,
+                _policy,
+                _syncManager.IsOnline,
+                async () => await _syncManager.SyncNowAsync());
             _openCheckInForm = form;
             DialogResult dr = form.ShowDialog();
             _openCheckInForm = null;
@@ -286,8 +345,62 @@ namespace LatekajeAgent
             }
         }
 
+        private void StartUnlockSession(AgentUnlockPolicy unlock)
+        {
+            DateTimeOffset now = DateTimeOffset.Now;
+            _activeStartedAt = now;
+            _isUnlockSession = true;
+
+            int level = Math.Clamp(_policy.TrackingLevel, 0, 3);
+            _activityTracker.ResetForNewSession(level);
+
+            HardwareTelemetry initialTelemetry = _telemetry.Collect();
+
+            string borrowerName = string.IsNullOrWhiteSpace(unlock.BorrowerName)
+                ? "Mode Khusus"
+                : unlock.BorrowerName.Trim();
+            string borrowerGroup = !string.IsNullOrWhiteSpace(unlock.BorrowerGroup)
+                ? unlock.BorrowerGroup.Trim()
+                : (string.Equals(unlock.Mode, "event", StringComparison.OrdinalIgnoreCase) ? "AGENDA UMUM" : "MODE KHUSUS");
+            string purposeSuffix = !string.IsNullOrWhiteSpace(unlock.Note)
+                ? unlock.Note.Trim()
+                : (string.IsNullOrWhiteSpace(unlock.Mode) ? "unlock" : unlock.Mode.Trim());
+
+            _activeSession = new SessionRecord
+            {
+                SessionUuid = Guid.NewGuid().ToString(),
+                BorrowerCode = null,
+                BorrowerName = borrowerName,
+                BorrowerGroup = borrowerGroup,
+                Purpose = $"[Mode Khusus] {purposeSuffix}",
+                TrackingLevel = level,
+                StartedAt = now.ToString("O"),
+                EndedAt = null,
+                LastHeartbeatAt = now.ToString("O"),
+                DurationMinutes = 0,
+                ActiveMinutes = 0,
+                IdleMinutes = 0,
+                EndReason = "active",
+                SyncSource = _syncManager.IsOnline ? "online" : "offline_sync",
+                TelemetryJson = JsonSerializer.Serialize(initialTelemetry),
+                Synced = false,
+            };
+
+            _db.UpsertSession(_activeSession);
+            RefreshTrayUi();
+
+            _notifyIcon.ShowBalloonTip(
+                3000,
+                "Mode Khusus Aktif — LATEKAJE",
+                $"Mode Khusus: {borrowerName}. Perangkat siap digunakan.",
+                ToolTipIcon.Info);
+
+            _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+        }
+
         private void StartNewSession(CheckInSelection sel)
         {
+            _isUnlockSession = false;
             DateTimeOffset now = DateTimeOffset.Now;
             _activeStartedAt = now;
 
@@ -372,6 +485,7 @@ namespace LatekajeAgent
 
             _activeSession = null;
             _activeStartedAt = null;
+            _isUnlockSession = false;
             RefreshTrayUi();
 
             if (triggerSyncAsync)
