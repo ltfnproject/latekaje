@@ -126,6 +126,11 @@ class DeviceMonitor extends Page
 
     public ?int $detailSessionId = null;
 
+    /** @var array<int, int|string> */
+    public array $selectedSessionIds = [];
+
+    public bool $selectAllSessionsOnPage = false;
+
     // Tab 3: Release Upload (KKK & Superadmin only)
     /** @var TemporaryUploadedFile|null */
     public $releaseFile = null;
@@ -193,37 +198,84 @@ class DeviceMonitor extends Page
 
         if (in_array($tab, [self::TAB_DEVICES, self::TAB_SESSIONS, self::TAB_SETTINGS], true)) {
             $this->activeTab = $tab;
+            $this->resetSessionSelection();
         }
     }
 
     public function updatedSessionDateFrom(): void
     {
+        $this->resetSessionSelection();
         $this->resetPage('sessionsPage');
     }
 
     public function updatedSessionDateTo(): void
     {
+        $this->resetSessionSelection();
         $this->resetPage('sessionsPage');
     }
 
     public function updatedSessionLocationId(): void
     {
+        $this->resetSessionSelection();
         $this->resetPage('sessionsPage');
     }
 
     public function updatedSessionDeviceClientId(): void
     {
+        $this->resetSessionSelection();
         $this->resetPage('sessionsPage');
     }
 
     public function updatedSessionBorrowerGroup(): void
     {
+        $this->resetSessionSelection();
         $this->resetPage('sessionsPage');
     }
 
     public function updatedSessionSearch(): void
     {
+        $this->resetSessionSelection();
         $this->resetPage('sessionsPage');
+    }
+
+    public function updatingSessionsPage(): void
+    {
+        $this->resetSessionSelection();
+    }
+
+    public function updatedSelectAllSessionsOnPage(bool $value): void
+    {
+        if (! DeviceAgentReleaseService::canDeleteSessions(auth()->user())) {
+            $this->resetSessionSelection();
+
+            return;
+        }
+
+        if ($value) {
+            $page = max(1, (int) $this->getPage('sessionsPage'));
+            $this->selectedSessionIds = $this->buildSessionsQuery()
+                ->setEagerLoads([])
+                ->paginate(15, ['id'], 'sessionsPage', $page)
+                ->getCollection()
+                ->pluck('id')
+                ->map(fn ($id): string => (string) $id)
+                ->all();
+        } else {
+            $this->selectedSessionIds = [];
+        }
+    }
+
+    public function updatedSelectedSessionIds(): void
+    {
+        if ($this->selectedSessionIds === []) {
+            $this->selectAllSessionsOnPage = false;
+        }
+    }
+
+    private function resetSessionSelection(): void
+    {
+        $this->selectedSessionIds = [];
+        $this->selectAllSessionsOnPage = false;
     }
 
     public function openRegisterModal(): void
@@ -746,6 +798,124 @@ class DeviceMonitor extends Page
         $this->detailSessionId = null;
     }
 
+    public function unlockSessionDelete(int $minutes): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
+        abort_unless(in_array($minutes, [15, 60, 1440], true), 422);
+
+        $until = DeviceAgentReleaseService::unlockSessionDelete($minutes, $user);
+
+        Notification::make()
+            ->title('Akses Hapus Riwayat Sesi Dibuka')
+            ->body("Aktif sementara hingga {$until->format('d M Y H:i')}, lalu terkunci otomatis.")
+            ->warning()
+            ->send();
+    }
+
+    public function lockSessionDelete(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
+
+        DeviceAgentReleaseService::lockSessionDelete($user);
+        $this->resetSessionSelection();
+
+        Notification::make()
+            ->title('Akses Hapus Riwayat Sesi Dikunci')
+            ->body('Tombol & checkbox hapus di Tab Riwayat Pemakaian telah disembunyikan kembali.')
+            ->success()
+            ->send();
+    }
+
+    public function deleteSession(int $sessionId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canDeleteSessions(auth()->user()), 403);
+
+        $session = DeviceUsageSession::query()->with('assetItem')->findOrFail($sessionId);
+        $assetQr = (string) ($session->assetItem?->nomor_seri_atau_qr ?? '-');
+        $borrowerName = (string) $session->borrower_name;
+        $meta = [
+            'session_id' => $session->id,
+            'session_uuid' => $session->session_uuid,
+            'asset_qr' => $assetQr,
+            'borrower_name' => $borrowerName,
+            'started_at' => $session->started_at?->toIso8601String(),
+        ];
+
+        $session->delete();
+
+        $this->selectedSessionIds = array_values(array_filter(
+            $this->selectedSessionIds,
+            fn ($id): bool => (int) $id !== $sessionId,
+        ));
+        if ($this->selectedSessionIds === []) {
+            $this->selectAllSessionsOnPage = false;
+        }
+        if ($this->detailSessionId === $sessionId) {
+            $this->detailSessionId = null;
+        }
+
+        ActivityLogger::log(
+            'device_sessions.deleted',
+            "Menghapus riwayat sesi pemakaian {$borrowerName} ({$assetQr})",
+            null,
+            $meta,
+        );
+
+        Notification::make()
+            ->title('Riwayat Sesi Dihapus')
+            ->body("Sesi pemakaian {$borrowerName} ({$assetQr}) berhasil dihapus.")
+            ->success()
+            ->send();
+    }
+
+    public function deleteSelectedSessions(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canDeleteSessions(auth()->user()), 403);
+
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $this->selectedSessionIds),
+            fn (int $id): bool => $id > 0,
+        )));
+
+        if ($ids === []) {
+            Notification::make()
+                ->title('Tidak Ada Sesi Dipilih')
+                ->body('Pilih minimal 1 riwayat sesi terlebih dahulu.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        $count = DeviceUsageSession::query()->whereIn('id', $ids)->count();
+        $deleted = DeviceUsageSession::query()->whereIn('id', $ids)->delete();
+
+        if ($this->detailSessionId !== null && in_array($this->detailSessionId, $ids, true)) {
+            $this->detailSessionId = null;
+        }
+
+        $this->resetSessionSelection();
+
+        ActivityLogger::log(
+            'device_sessions.bulk_deleted',
+            "Menghapus {$deleted} riwayat sesi pemakaian perangkat terpilih",
+            null,
+            [
+                'deleted_count' => $deleted,
+                'matched_count' => $count,
+                'session_ids' => array_slice($ids, 0, 50),
+            ],
+        );
+
+        Notification::make()
+            ->title('Riwayat Sesi Terpilih Dihapus')
+            ->body("{$deleted} riwayat sesi berhasil dihapus.")
+            ->success()
+            ->send();
+    }
+
     public function uploadRelease(): void
     {
         $user = auth()->user();
@@ -854,6 +1024,53 @@ class DeviceMonitor extends Page
         $this->settingTechnicianPin = '';
     }
 
+    private function buildSessionsQuery(): Builder
+    {
+        $sessionQuery = DeviceUsageSession::query()
+            ->with(['assetItem.asset', 'assetItem.location', 'deviceClient'])
+            ->orderByDesc('started_at')
+            ->orderByDesc('id');
+
+        if ($this->sessionDateFrom !== '') {
+            try {
+                $sessionQuery->where('started_at', '>=', Carbon::parse($this->sessionDateFrom)->startOfDay());
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($this->sessionDateTo !== '') {
+            try {
+                $sessionQuery->where('started_at', '<=', Carbon::parse($this->sessionDateTo)->endOfDay());
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($this->sessionLocationId !== '') {
+            $locId = (int) $this->sessionLocationId;
+            $sessionQuery->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId));
+        }
+
+        if ($this->sessionDeviceClientId !== '') {
+            $sessionQuery->where('device_client_id', (int) $this->sessionDeviceClientId);
+        }
+
+        if ($this->sessionBorrowerGroup !== '') {
+            $sessionQuery->where('borrower_group', $this->sessionBorrowerGroup);
+        }
+
+        $sSearch = trim($this->sessionSearch);
+        if ($sSearch !== '') {
+            $like = '%'.mb_strtolower($sSearch).'%';
+            $sessionQuery->where(function (Builder $q) use ($like): void {
+                $q->whereRaw('LOWER(borrower_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(borrower_code, "")) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(purpose, "")) LIKE ?', [$like]);
+            });
+        }
+
+        return $sessionQuery;
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -861,6 +1078,9 @@ class DeviceMonitor extends Page
     {
         $user = auth()->user();
         $canManageSensitive = DeviceAgentReleaseService::canManageSensitive($user);
+        $canDeleteSessions = DeviceAgentReleaseService::canDeleteSessions($user);
+        $sessionDeleteUnlockedUntil = DeviceAgentReleaseService::sessionDeleteUnlockedUntil();
+        $sessionDeleteUnlockedBy = DeviceAgentReleaseService::sessionDeleteUnlockedBy();
         $locations = Location::query()->orderBy('label')->get(['id', 'label']);
 
         // KPI Tab 1
@@ -934,49 +1154,7 @@ class DeviceMonitor extends Page
         $detailSession = null;
 
         if ($this->activeTab === self::TAB_SESSIONS) {
-            $sessionQuery = DeviceUsageSession::query()
-                ->with(['assetItem.asset', 'assetItem.location', 'deviceClient'])
-                ->orderByDesc('started_at')
-                ->orderByDesc('id');
-
-            if ($this->sessionDateFrom !== '') {
-                try {
-                    $sessionQuery->where('started_at', '>=', Carbon::parse($this->sessionDateFrom)->startOfDay());
-                } catch (\Throwable) {
-                }
-            }
-
-            if ($this->sessionDateTo !== '') {
-                try {
-                    $sessionQuery->where('started_at', '<=', Carbon::parse($this->sessionDateTo)->endOfDay());
-                } catch (\Throwable) {
-                }
-            }
-
-            if ($this->sessionLocationId !== '') {
-                $locId = (int) $this->sessionLocationId;
-                $sessionQuery->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId));
-            }
-
-            if ($this->sessionDeviceClientId !== '') {
-                $sessionQuery->where('device_client_id', (int) $this->sessionDeviceClientId);
-            }
-
-            if ($this->sessionBorrowerGroup !== '') {
-                $sessionQuery->where('borrower_group', $this->sessionBorrowerGroup);
-            }
-
-            $sSearch = trim($this->sessionSearch);
-            if ($sSearch !== '') {
-                $like = '%'.mb_strtolower($sSearch).'%';
-                $sessionQuery->where(function (Builder $q) use ($like): void {
-                    $q->whereRaw('LOWER(borrower_name) LIKE ?', [$like])
-                        ->orWhereRaw('LOWER(COALESCE(borrower_code, "")) LIKE ?', [$like])
-                        ->orWhereRaw('LOWER(COALESCE(purpose, "")) LIKE ?', [$like]);
-                });
-            }
-
-            $sessions = $sessionQuery->paginate(15, ['*'], 'sessionsPage');
+            $sessions = $this->buildSessionsQuery()->paginate(15, ['*'], 'sessionsPage');
 
             $allDeviceOptions = DeviceClient::query()
                 ->with('assetItem.asset')
@@ -1022,6 +1200,9 @@ class DeviceMonitor extends Page
 
         return [
             'canManageSensitive' => $canManageSensitive,
+            'canDeleteSessions' => $canDeleteSessions,
+            'sessionDeleteUnlockedUntil' => $sessionDeleteUnlockedUntil,
+            'sessionDeleteUnlockedBy' => $sessionDeleteUnlockedBy,
             'locations' => $locations,
             'roomActiveCounts' => $roomActiveCounts,
             'kpi' => [

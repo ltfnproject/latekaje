@@ -414,6 +414,34 @@
                     </label>
                 </div>
 
+                @if ($canDeleteSessions)
+                    <div
+                        style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.65rem;padding:0.65rem 0.85rem;margin-bottom:0.85rem;border-radius:0.6rem;background:var(--lk-danger-soft);border:1px solid var(--lk-danger);color:var(--lk-text);font-size:0.82rem;"
+                    >
+                        <div style="font-weight:600;color:var(--lk-danger-text);">
+                            🔓 Mode Hapus Riwayat Aktif (s/d {{ $sessionDeleteUnlockedUntil?->format('H:i') }}) — Centang sesi yang ingin dihapus.
+                        </div>
+                        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;">
+                            <button
+                                type="button"
+                                wire:click="deleteSelectedSessions"
+                                wire:confirm="Hapus permanen {{ count($selectedSessionIds) }} riwayat sesi terpilih? Tindakan ini tidak bisa dibatalkan."
+                                @disabled(count($selectedSessionIds) === 0)
+                                class="lk-dm-btn lk-dm-btn-danger lk-dm-btn-sm"
+                            >
+                                🗑 Hapus Terpilih ({{ count($selectedSessionIds) }})
+                            </button>
+                            <button
+                                type="button"
+                                wire:click="lockSessionDelete"
+                                class="lk-dm-btn lk-dm-btn-sm"
+                            >
+                                🔒 Kunci Sekarang
+                            </button>
+                        </div>
+                    </div>
+                @endif
+
                 @if (! $sessions || $sessions->isEmpty())
                     <p class="lk-dm-sub">Belum ada riwayat pemakaian perangkat pada rentang &amp; filter tersebut.</p>
                 @else
@@ -421,6 +449,16 @@
                         <table class="lk-dm-table">
                             <thead>
                                 <tr>
+                                    @if ($canDeleteSessions)
+                                        <th style="width:36px;text-align:center;">
+                                            <input
+                                                type="checkbox"
+                                                wire:model.live="selectAllSessionsOnPage"
+                                                title="Pilih semua di halaman ini"
+                                                aria-label="Pilih semua riwayat sesi di halaman ini"
+                                            />
+                                        </th>
+                                    @endif
                                     <th>Waktu</th>
                                     <th>Perangkat</th>
                                     <th>Pengguna</th>
@@ -433,7 +471,17 @@
                             </thead>
                             <tbody>
                                 @foreach ($sessions as $s)
-                                    <tr>
+                                    <tr wire:key="session-row-{{ $s->id }}">
+                                        @if ($canDeleteSessions)
+                                            <td style="text-align:center;">
+                                                <input
+                                                    type="checkbox"
+                                                    wire:model.live="selectedSessionIds"
+                                                    value="{{ $s->id }}"
+                                                    aria-label="Pilih sesi {{ $s->borrower_name }}"
+                                                />
+                                            </td>
+                                        @endif
                                         <td>
                                             <div style="font-weight:600;">{{ $s->started_at?->format('d M Y H:i') ?? '-' }}</div>
                                             <div class="lk-dm-sub">
@@ -480,9 +528,21 @@
                                             </span>
                                         </td>
                                         <td>
-                                            <button type="button" wire:click="openSessionDetail({{ $s->id }})" class="lk-dm-btn lk-dm-btn-sm">
-                                                Detail
-                                            </button>
+                                            <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+                                                <button type="button" wire:click="openSessionDetail({{ $s->id }})" class="lk-dm-btn lk-dm-btn-sm">
+                                                    Detail
+                                                </button>
+                                                @if ($canDeleteSessions)
+                                                    <button
+                                                        type="button"
+                                                        wire:click="deleteSession({{ $s->id }})"
+                                                        wire:confirm="Hapus permanen riwayat sesi ini?"
+                                                        class="lk-dm-btn lk-dm-btn-danger lk-dm-btn-sm"
+                                                    >
+                                                        Hapus
+                                                    </button>
+                                                @endif
+                                            </div>
                                         </td>
                                     </tr>
                                 @endforeach
@@ -710,6 +770,49 @@
                             </button>
                         </div>
                     </form>
+                </div>
+
+                {{-- Blok 4: Akses Hapus Riwayat Sesi (Default Terkunci — Khusus Superadmin & KKK) --}}
+                <div class="lk-dm-card">
+                    <div class="lk-dm-card-head">
+                        <div>
+                            <h3 class="lk-dm-title">Akses Hapus Riwayat Sesi Pemakaian</h3>
+                            <p class="lk-dm-sub">Tombol &amp; checkbox hapus di Tab Riwayat Pemakaian hanya muncul untuk Super Admin &amp; KKK selama timer aktif, lalu terkunci otomatis saat waktu habis.</p>
+                        </div>
+                        @if ($sessionDeleteUnlockedUntil)
+                            <span class="lk-dm-badge lk-dm-badge-danger">
+                                🔓 Terbuka s/d {{ $sessionDeleteUnlockedUntil->format('d M Y H:i') }}
+                            </span>
+                        @else
+                            <span class="lk-dm-badge lk-dm-badge-success">
+                                🔒 Terkunci (Default — Hapus Riwayat Nonaktif)
+                            </span>
+                        @endif
+                    </div>
+
+                    @if ($sessionDeleteUnlockedUntil && $sessionDeleteUnlockedBy !== '')
+                        <div class="lk-dm-sub" style="margin-bottom:0.75rem;">
+                            Dibuka oleh: <strong>{{ $sessionDeleteUnlockedBy }}</strong>
+                        </div>
+                    @endif
+
+                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+                        <button type="button" wire:click="unlockSessionDelete(15)" class="lk-dm-btn">
+                            🔓 Buka 15 Menit
+                        </button>
+                        <button type="button" wire:click="unlockSessionDelete(60)" class="lk-dm-btn">
+                            🔓 Buka 1 Jam
+                        </button>
+                        <button type="button" wire:click="unlockSessionDelete(1440)" class="lk-dm-btn">
+                            🔓 Buka 24 Jam
+                        </button>
+
+                        @if ($sessionDeleteUnlockedUntil)
+                            <button type="button" wire:click="lockSessionDelete" class="lk-dm-btn lk-dm-btn-danger">
+                                🔒 Kunci Sekarang
+                            </button>
+                        @endif
+                    </div>
                 </div>
             @endif
         @endif

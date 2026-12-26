@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Filament\Pages\DeviceMonitor;
 use App\Filament\Pages\ScanLookup;
+use App\Models\ActivityLog;
 use App\Models\Asset;
 use App\Models\AssetItem;
 use App\Models\DeviceClient;
@@ -623,5 +624,225 @@ class DeviceMonitorUiTest extends TestCase
         // Lab KKPI tetap utuh
         $this->assertTrue($clientB1->isUnlockActive());
         $this->assertSame('Pengguna KKPI', $clientB1->unlock_borrower_name);
+    }
+
+    public function test_session_history_delete_is_locked_by_default_and_hides_ui_controls(): void
+    {
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        Setting::set('agent_session_delete_until', '');
+        Setting::set('agent_session_delete_unlocked_by', '');
+
+        $session = DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $client->id,
+            'asset_item_id' => $unit['item']->id,
+            'borrower_code' => 'NIS901',
+            'borrower_name' => 'Siswa Terkunci',
+            'borrower_group' => 'XII TJKT A',
+            'tracking_level' => 1,
+            'started_at' => now()->subMinutes(30),
+            'ended_at' => now()->subMinutes(5),
+            'duration_minutes' => 25,
+            'end_reason' => DeviceUsageSession::END_REASON_NORMAL,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        foreach (['superadmin', 'admin'] as $role) {
+            $user = $this->makeUser($role);
+            $this->actingAs($user);
+
+            Livewire::test(DeviceMonitor::class)
+                ->call('setTab', DeviceMonitor::TAB_SESSIONS)
+                ->assertDontSee('Mode Hapus Riwayat Aktif')
+                ->assertDontSee('Hapus Terpilih')
+                ->assertDontSee('selectAllSessionsOnPage')
+                ->assertDontSee('deleteSession('.$session->id.')', false);
+
+            Livewire::test(DeviceMonitor::class)
+                ->call('deleteSession', $session->id)
+                ->assertForbidden();
+
+            Livewire::test(DeviceMonitor::class)
+                ->set('selectedSessionIds', [(string) $session->id])
+                ->call('deleteSelectedSessions')
+                ->assertForbidden();
+        }
+
+        $this->assertDatabaseHas('device_usage_sessions', ['id' => $session->id]);
+    }
+
+    public function test_session_history_delete_unlock_single_bulk_lock_and_expiry_flow(): void
+    {
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        $makeSession = function (string $name) use ($client, $unit): DeviceUsageSession {
+            return DeviceUsageSession::create([
+                'session_uuid' => (string) Str::uuid(),
+                'device_client_id' => $client->id,
+                'asset_item_id' => $unit['item']->id,
+                'borrower_code' => 'NIS'.random_int(100, 999),
+                'borrower_name' => $name,
+                'borrower_group' => 'XI TJKT B',
+                'tracking_level' => 1,
+                'started_at' => now()->subMinutes(40),
+                'ended_at' => now()->subMinutes(10),
+                'duration_minutes' => 30,
+                'end_reason' => DeviceUsageSession::END_REASON_NORMAL,
+                'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+            ]);
+        };
+
+        $s1 = $makeSession('Siswa Hapus Satu');
+        $s2 = $makeSession('Siswa Bulk A');
+        $s3 = $makeSession('Siswa Bulk B');
+        $sKeep = $makeSession('Siswa Tetap Utuh');
+
+        $admin = $this->makeUser('admin');
+        $superadmin = $this->makeUser('superadmin');
+
+        // 1. Durasi tidak valid ditolak 422
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('unlockSessionDelete', 30)
+            ->assertStatus(422);
+
+        // 2. KKK membuka akses 15 menit & melihat kontrol hapus di Tab 2 + status terbuka di Tab 3
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SETTINGS)
+            ->assertSee('Akses Hapus Riwayat Sesi Pemakaian')
+            ->assertSee('Terkunci (Default')
+            ->call('unlockSessionDelete', 15)
+            ->assertHasNoErrors()
+            ->assertSee('Terbuka s/d');
+
+        $this->assertTrue(DeviceAgentReleaseService::isSessionDeleteUnlocked());
+        $this->assertSame($admin->name, DeviceAgentReleaseService::sessionDeleteUnlockedBy());
+        $this->assertTrue(
+            ActivityLog::query()->where('action', 'device_sessions.delete_unlocked')->exists()
+        );
+
+        // 3. Hapus 1 baris oleh KKK
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SESSIONS)
+            ->assertSee('Mode Hapus Riwayat Aktif')
+            ->assertSee('deleteSession('.$s1->id.')', false)
+            ->call('deleteSession', $s1->id)
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseMissing('device_usage_sessions', ['id' => $s1->id]);
+        $this->assertTrue(
+            ActivityLog::query()->where('action', 'device_sessions.deleted')->exists()
+        );
+
+        // 4. Hapus massal terpilih oleh Super Admin (hanya s2 & s3, sKeep tetap utuh)
+        $this->actingAs($superadmin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SESSIONS)
+            ->set('selectedSessionIds', [(string) $s2->id, (string) $s3->id])
+            ->call('deleteSelectedSessions')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseMissing('device_usage_sessions', ['id' => $s2->id]);
+        $this->assertDatabaseMissing('device_usage_sessions', ['id' => $s3->id]);
+        $this->assertDatabaseHas('device_usage_sessions', ['id' => $sKeep->id]);
+        $this->assertTrue(
+            ActivityLog::query()->where('action', 'device_sessions.bulk_deleted')->exists()
+        );
+
+        // 5. Kunci kembali -> deleteSession & deleteSelectedSessions kembali 403
+        Livewire::test(DeviceMonitor::class)
+            ->call('lockSessionDelete')
+            ->assertHasNoErrors();
+
+        $this->assertFalse(DeviceAgentReleaseService::isSessionDeleteUnlocked());
+        $this->assertTrue(
+            ActivityLog::query()->where('action', 'device_sessions.delete_locked')->exists()
+        );
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('deleteSession', $sKeep->id)
+            ->assertForbidden();
+
+        Livewire::test(DeviceMonitor::class)
+            ->set('selectedSessionIds', [(string) $sKeep->id])
+            ->call('deleteSelectedSessions')
+            ->assertForbidden();
+
+        // 6. Timer sudah kadaluarsa (expired) -> kembali terkunci & 403
+        Setting::set('agent_session_delete_until', now()->subMinute()->toIso8601String());
+        Setting::set('agent_session_delete_unlocked_by', $admin->name);
+        $this->assertFalse(DeviceAgentReleaseService::isSessionDeleteUnlocked());
+        $this->assertSame('', DeviceAgentReleaseService::sessionDeleteUnlockedBy());
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('deleteSession', $sKeep->id)
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('device_usage_sessions', ['id' => $sKeep->id]);
+    }
+
+    public function test_session_history_delete_rbac_denies_staff_assistant_and_users_even_when_unlocked(): void
+    {
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        $session = DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $client->id,
+            'asset_item_id' => $unit['item']->id,
+            'borrower_code' => 'NIS999',
+            'borrower_name' => 'Siswa Dilindungi',
+            'borrower_group' => 'X TJKT A',
+            'tracking_level' => 1,
+            'started_at' => now()->subMinutes(20),
+            'ended_at' => now()->subMinutes(5),
+            'duration_minutes' => 15,
+            'end_reason' => DeviceUsageSession::END_REASON_NORMAL,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        // KKK membuka akses hapus sementara
+        $admin = $this->makeUser('admin');
+        DeviceAgentReleaseService::unlockSessionDelete(15, $admin);
+        $this->assertTrue(DeviceAgentReleaseService::isSessionDeleteUnlocked());
+
+        // Toolman (staff) tetap TIDAK bisa melihat kontrol hapus maupun memanggil aksi sensitif
+        $staff = $this->makeUser('staff');
+        $this->actingAs($staff);
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SESSIONS)
+            ->assertDontSee('Mode Hapus Riwayat Aktif')
+            ->assertDontSee('Hapus Terpilih')
+            ->assertDontSee('deleteSession('.$session->id.')', false);
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SETTINGS)
+            ->assertDontSee('Akses Hapus Riwayat Sesi Pemakaian');
+
+        foreach (['unlockSessionDelete', 'lockSessionDelete', 'deleteSession', 'deleteSelectedSessions'] as $method) {
+            $call = Livewire::test(DeviceMonitor::class);
+            if (in_array($method, ['unlockSessionDelete'], true)) {
+                $call->call($method, 15)->assertForbidden();
+            } elseif ($method === 'deleteSession') {
+                $call->call($method, $session->id)->assertForbidden();
+            } else {
+                $call->call($method)->assertForbidden();
+            }
+        }
+
+        // Admin Prakerin (assistant) & Peminjam (users) ditolak total 403
+        foreach (['assistant', 'users'] as $role) {
+            $user = $this->makeUser($role);
+            $this->actingAs($user);
+
+            $this->assertFalse(DeviceAgentReleaseService::canDeleteSessions($user));
+            Livewire::test(DeviceMonitor::class)->assertForbidden();
+        }
+
+        $this->assertDatabaseHas('device_usage_sessions', ['id' => $session->id]);
     }
 }

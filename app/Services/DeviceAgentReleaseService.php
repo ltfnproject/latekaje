@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\DeviceClient;
 use App\Models\Setting;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
@@ -34,6 +35,75 @@ class DeviceAgentReleaseService
         return $user !== null
             && (bool) $user->is_active
             && in_array($user->role, ['superadmin', 'admin'], true);
+    }
+
+    public static function sessionDeleteUnlockedUntil(): ?Carbon
+    {
+        $raw = trim((string) Setting::get('agent_session_delete_until', ''));
+        if ($raw === '') {
+            return null;
+        }
+
+        try {
+            $until = Carbon::parse($raw);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $until->isFuture() ? $until : null;
+    }
+
+    public static function isSessionDeleteUnlocked(): bool
+    {
+        return self::sessionDeleteUnlockedUntil() !== null;
+    }
+
+    public static function sessionDeleteUnlockedBy(): string
+    {
+        return self::isSessionDeleteUnlocked()
+            ? (string) Setting::get('agent_session_delete_unlocked_by', '')
+            : '';
+    }
+
+    public static function canDeleteSessions(?User $user): bool
+    {
+        return self::canManageSensitive($user) && self::isSessionDeleteUnlocked();
+    }
+
+    public static function unlockSessionDelete(int $minutes, User $actor): Carbon
+    {
+        abort_unless(self::canManageSensitive($actor), 403);
+
+        $safeMinutes = max(5, min(1440, $minutes));
+        $until = now()->addMinutes($safeMinutes);
+
+        Setting::set('agent_session_delete_until', $until->toIso8601String());
+        Setting::set('agent_session_delete_unlocked_by', (string) $actor->name);
+
+        ActivityLogger::log(
+            'device_sessions.delete_unlocked',
+            "Membuka akses hapus riwayat sesi perangkat selama {$safeMinutes} menit (s/d {$until->format('d M Y H:i')})",
+            null,
+            [
+                'minutes' => $safeMinutes,
+                'until' => $until->toIso8601String(),
+            ],
+        );
+
+        return $until;
+    }
+
+    public static function lockSessionDelete(User $actor): void
+    {
+        abort_unless(self::canManageSensitive($actor), 403);
+
+        Setting::set('agent_session_delete_until', '');
+        Setting::set('agent_session_delete_unlocked_by', '');
+
+        ActivityLogger::log(
+            'device_sessions.delete_locked',
+            'Mengunci kembali akses hapus riwayat sesi perangkat',
+        );
     }
 
     /**
