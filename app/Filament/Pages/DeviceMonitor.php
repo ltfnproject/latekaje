@@ -525,6 +525,27 @@ class DeviceMonitor extends Page
             ->send();
     }
 
+    public function dismissTamperAlert(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_agent.tamper_alert_dismissed',
+            "Menandai alert anti-tamper selesai / dibersihkan untuk {$label}",
+            $client,
+            ['device_client_id' => $client->id],
+        );
+
+        Notification::make()
+            ->title('Alert Anti-Tamper Dibersihkan')
+            ->body("Alert anti-tamper untuk {$label} telah ditandai selesai.")
+            ->success()
+            ->send();
+    }
+
     public function deleteDevicePairing(int $deviceClientId): void
     {
         abort_unless(DeviceAgentReleaseService::canManageSensitive(auth()->user()), 403);
@@ -1189,23 +1210,30 @@ class DeviceMonitor extends Page
             $devices = $deviceQuery->get();
         }
 
-        // Tab 1: Kejadian anti-tamper 24 jam terakhir (1 terbaru per perangkat)
+        // Tab 1: Kejadian anti-tamper 24 jam terakhir (append-only: cek event terbaru per perangkat)
         $recentTampers = [];
         if ($this->activeTab === self::TAB_DEVICES && $devices->isNotEmpty()) {
             $deviceIds = $devices->pluck('id')->map(fn ($id): int => (int) $id)->all();
             $tamperLogs = ActivityLog::query()
-                ->where('action', 'device_agent.tamper_detected')
+                ->whereIn('action', ['device_agent.tamper_detected', 'device_agent.tamper_alert_dismissed'])
                 ->whereIn('subject_id', $deviceIds)
                 ->where('created_at', '>=', now()->subHours(24))
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
-                ->get(['subject_id', 'properties', 'created_at']);
+                ->get(['subject_id', 'action', 'properties', 'created_at']);
 
+            $seenTamperSubjects = [];
             foreach ($tamperLogs as $log) {
                 $cid = (int) $log->subject_id;
-                if (isset($recentTampers[$cid])) {
+                if (isset($seenTamperSubjects[$cid])) {
                     continue;
                 }
+                $seenTamperSubjects[$cid] = true;
+
+                if ($log->action !== 'device_agent.tamper_detected') {
+                    continue;
+                }
+
                 $props = is_array($log->properties) ? $log->properties : [];
                 $timeCarbon = $log->created_at ?? now();
                 $detectedRaw = $props['detected_at'] ?? null;

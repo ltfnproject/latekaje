@@ -242,6 +242,7 @@
                                         $effLevel = $dc->effectiveTrackingLevel();
                                         $effDdmm = $dc->effectiveRequireDdmm();
                                         $effAuthMode = $dc->effectiveAuthMode();
+                                        $tamper = $recentTampers[(int) $dc->id] ?? null;
                                     @endphp
                                     <tr>
                                         <td>
@@ -290,7 +291,6 @@
                                                 </div>
                                             @endif
 
-                                            @php $tamper = $recentTampers[(int) $dc->id] ?? null; @endphp
                                             @if ($tamper)
                                                 <div style="margin-top:0.3rem;">
                                                     <span class="lk-dm-badge lk-dm-badge-danger" style="white-space:normal;">
@@ -363,6 +363,17 @@
                                                         class="lk-dm-btn lk-dm-btn-sm"
                                                     >
                                                         Edit Override
+                                                    </button>
+                                                @endif
+
+                                                @if ($tamper)
+                                                    <button
+                                                        type="button"
+                                                        wire:click="dismissTamperAlert({{ $dc->id }})"
+                                                        wire:confirm="Tandai alert anti-tamper pada perangkat ini sebagai selesai dan sembunyikan dari daftar?"
+                                                        class="lk-dm-btn lk-dm-btn-sm"
+                                                    >
+                                                        ✓ Bersihkan Alert
                                                     </button>
                                                 @endif
 

@@ -1092,4 +1092,97 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertSame(0, preg_match('/[^\x09\x0A\x0D\x20-\x7E]/', $applyScript));
         $this->assertSame(0, preg_match('/[^\x09\x0A\x0D\x20-\x7E]/', $batchLauncher));
     }
+
+    public function test_dismiss_tamper_alert_is_append_only_reappears_on_new_tamper_and_enforces_rbac(): void
+    {
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        $admin = $this->makeUser('admin');
+        $staff = $this->makeUser('staff');
+        $assistant = $this->makeUser('assistant');
+        $borrower = $this->makeUser('users');
+
+        // 1. Kejadian tamper 10 menit lalu -> badge & tombol Bersihkan Alert tampil di Tab 1
+        $originalTamper = ActivityLog::create([
+            'user_id' => null,
+            'action' => 'device_agent.tamper_detected',
+            'subject_type' => 'DeviceClient',
+            'subject_id' => $client->id,
+            'description' => 'Anti-Tamper awal',
+            'properties' => [
+                'device_client_id' => $client->id,
+                'event' => 'process_killed',
+                'last_borrower_name' => 'Budi XII TJKT A',
+                'detected_at' => now()->subMinutes(10)->toIso8601String(),
+                'revived' => true,
+            ],
+            'created_at' => now()->subMinutes(10),
+        ]);
+
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->assertSee('Sempat Dimatikan')
+            ->assertSee('Budi XII TJKT A')
+            ->assertSee('Bersihkan Alert')
+            ->call('dismissTamperAlert', $client->id)
+            ->assertHasNoErrors()
+            ->assertDontSee('Sempat Dimatikan')
+            ->assertDontSee('Budi XII TJKT A')
+            ->assertDontSee('Bersihkan Alert');
+
+        // Pastikan append-only: log asli tetap utuh & log dismiss baru tercatat
+        $this->assertDatabaseHas('activity_logs', [
+            'id' => $originalTamper->id,
+            'action' => 'device_agent.tamper_detected',
+            'subject_id' => $client->id,
+        ]);
+        $this->assertDatabaseHas('activity_logs', [
+            'action' => 'device_agent.tamper_alert_dismissed',
+            'subject_type' => 'DeviceClient',
+            'subject_id' => $client->id,
+        ]);
+
+        // 2. Jika muncul kejadian tamper BARU setelah dismiss -> badge otomatis muncul lagi
+        $newTamper = ActivityLog::create([
+            'user_id' => null,
+            'action' => 'device_agent.tamper_detected',
+            'subject_type' => 'DeviceClient',
+            'subject_id' => $client->id,
+            'description' => 'Anti-Tamper susulan',
+            'properties' => [
+                'device_client_id' => $client->id,
+                'event' => 'process_killed',
+                'last_borrower_name' => 'Siti XI TJKT B',
+                'detected_at' => now()->toIso8601String(),
+                'revived' => true,
+            ],
+            'created_at' => now(),
+        ]);
+
+        // 3. Toolman (staff) juga BOLEH melihat & membersihkan alert baru tersebut
+        $this->actingAs($staff);
+        Livewire::test(DeviceMonitor::class)
+            ->assertSee('Sempat Dimatikan')
+            ->assertSee('Siti XI TJKT B')
+            ->call('dismissTamperAlert', $client->id)
+            ->assertHasNoErrors()
+            ->assertDontSee('Siti XI TJKT B')
+            ->assertDontSee('Sempat Dimatikan');
+
+        $this->assertDatabaseHas('activity_logs', ['id' => $newTamper->id]);
+        $this->assertSame(
+            2,
+            ActivityLog::query()
+                ->where('action', 'device_agent.tamper_alert_dismissed')
+                ->where('subject_id', $client->id)
+                ->count()
+        );
+
+        // 4. Role assistant & users ditolak 403
+        foreach ([$assistant, $borrower] as $deniedUser) {
+            $this->actingAs($deniedUser);
+            Livewire::test(DeviceMonitor::class)->assertForbidden();
+        }
+    }
 }
