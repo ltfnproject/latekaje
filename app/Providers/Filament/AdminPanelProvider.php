@@ -92,7 +92,7 @@ class AdminPanelProvider extends PanelProvider
                     <link rel="stylesheet" href="/css/latekaje.css?v=9" />
                     <script src="/js/vendor/html5-qrcode.min.js?v=2.3.8"></script>
                     <style>
-                    #reader-loan-inline, #reader-table-return, #reader-checkout-cart, #reader-return-partial, #reader-scan-lookup { background: #000; }
+                    #reader-loan-inline, #reader-table-return, #reader-checkout-cart, #reader-return-partial, #reader-scan-lookup, #reader-stock-opname { background: #000; }
                     </style>
                     <script>
                     window.latekajeQr = {

@@ -4,6 +4,7 @@ use App\Http\Controllers\DeviceAgentDownloadController;
 use App\Http\Controllers\InventoryReportController;
 use App\Http\Controllers\PrintQrController;
 use App\Http\Controllers\PrivateFileController;
+use App\Http\Controllers\StockOpnameReportController;
 use App\Http\Middleware\EnsureUserIsActive;
 use Illuminate\Support\Facades\Route;
 
@@ -54,6 +55,11 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function (): void 
         ->name('reports.operations.print');
     Route::get('/reports/export-excel', [InventoryReportController::class, 'exportExcel'])
         ->name('reports.export-excel');
+
+    Route::get('/reports/stock-opname/{stockOpname}/print', [StockOpnameReportController::class, 'printBeritaAcara'])
+        ->name('reports.stock-opname.print');
+    Route::get('/reports/stock-opname/{stockOpname}/export-excel', [StockOpnameReportController::class, 'exportExcel'])
+        ->name('reports.stock-opname.export-excel');
 });
 
 Route::redirect('/login', '/admin/login')->name('login');
