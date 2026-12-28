@@ -560,7 +560,7 @@ class DeviceAgentController extends Controller
         $rawVersion = trim((string) ($request->header('X-Agent-Version') ?: $request->query('v', '')));
         $agentVersion = mb_substr(preg_replace('/[^0-9A-Za-z.\-_]/', '', $rawVersion) ?? '', 0, 32);
 
-        $needsLastSeen = $client->last_seen_at === null || $client->last_seen_at->lt(now()->subSeconds(30));
+        $needsLastSeen = $client->last_seen_at === null || $client->last_seen_at->lt(now()->subSeconds(20));
         $needsVersion = $agentVersion !== '' && $agentVersion !== (string) ($client->agent_version ?? '');
 
         if (! $needsLastSeen && ! $needsVersion) {

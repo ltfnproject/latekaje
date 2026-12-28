@@ -1195,4 +1195,42 @@ class DeviceAgentApiTest extends TestCase
                 ->exists()
         );
     }
+
+    public function test_poll_throttles_last_seen_at_update_at_20_seconds(): void
+    {
+        $device = $this->createPairedDevice();
+        $client = $device['client'];
+
+        // 1. Jika last_seen_at berumur 10 detik (< 20 detik) dan versi sama -> tidak di-update
+        $recentSeen = now()->subSeconds(10)->startOfSecond();
+        $client->update([
+            'last_seen_at' => $recentSeen,
+            'agent_version' => '1.4.4',
+        ]);
+
+        $this->withToken($device['token'])
+            ->withHeader('X-Agent-Version', '1.4.4')
+            ->getJson('/api/device/poll')
+            ->assertOk();
+
+        $client->refresh();
+        $this->assertSame($recentSeen->toIso8601String(), $client->last_seen_at?->toIso8601String());
+
+        // 2. Jika last_seen_at berumur 25 detik (>= 20 detik) -> wajib di-update ke waktu terbaru
+        $staleSeen = now()->subSeconds(25)->startOfSecond();
+        $client->update([
+            'last_seen_at' => $staleSeen,
+            'agent_version' => '1.4.4',
+        ]);
+
+        $this->withToken($device['token'])
+            ->withHeader('X-Agent-Version', '1.4.4')
+            ->getJson('/api/device/poll')
+            ->assertOk();
+
+        $client->refresh();
+        $this->assertNotNull($client->last_seen_at);
+        $this->assertTrue($client->last_seen_at->gt($staleSeen));
+        $this->assertTrue($client->last_seen_at->gt(now()->subSeconds(10)));
+    }
 }

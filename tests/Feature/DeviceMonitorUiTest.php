@@ -933,10 +933,10 @@ class DeviceMonitorUiTest extends TestCase
     {
         $admin = $this->makeUser('admin');
 
-        // 1. PC Aktif: online (last_seen < 3 menit) + sesi active
+        // 1. PC Aktif: online (last_seen <= 60 detik, mis. 30 detik lalu) + sesi active
         $unitActive = $this->makePcUnit();
         $clientActive = DeviceAgentService::registerOrPair($unitActive['item'])['client'];
-        $clientActive->update(['last_seen_at' => now()->subMinute()]);
+        $clientActive->update(['last_seen_at' => now()->subSeconds(30)]);
         DeviceUsageSession::create([
             'session_uuid' => (string) Str::uuid(),
             'device_client_id' => $clientActive->id,
@@ -950,15 +950,15 @@ class DeviceMonitorUiTest extends TestCase
             'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
         ]);
 
-        // 2. PC Standby: online (last_seen < 3 menit) tanpa sesi active
+        // 2. PC Standby: online (last_seen <= 60 detik, mis. 45 detik lalu) tanpa sesi active
         $unitStandby = $this->makePcUnit();
         $clientStandby = DeviceAgentService::registerOrPair($unitStandby['item'])['client'];
         $clientStandby->update(['last_seen_at' => now()->subSeconds(45)]);
 
-        // 3. PC Offline: last_seen > 3 menit meskipun ada sesi active nyangkut
+        // 3. PC Offline: last_seen > 60 detik (mis. 75 detik lalu) meskipun ada sesi active nyangkut
         $unitOffline = $this->makePcUnit();
         $clientOffline = DeviceAgentService::registerOrPair($unitOffline['item'])['client'];
-        $clientOffline->update(['last_seen_at' => now()->subMinutes(10)]);
+        $clientOffline->update(['last_seen_at' => now()->subSeconds(75)]);
         DeviceUsageSession::create([
             'session_uuid' => (string) Str::uuid(),
             'device_client_id' => $clientOffline->id,
@@ -974,6 +974,8 @@ class DeviceMonitorUiTest extends TestCase
 
         $this->actingAs($admin);
         $lw = Livewire::test(DeviceMonitor::class)
+            ->assertSee('wire:poll.15s.visible', false)
+            ->assertSee('Auto-refresh 15 dtk')
             ->assertSee('Aktif Dipakai')
             ->assertSee('Standby (Layar Kunci)')
             ->assertSee('Offline / Mati');
@@ -988,6 +990,11 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertContains((int) $clientStandby->id, $standbyIds);
         $this->assertNotContains((int) $clientActive->id, $standbyIds);
         $this->assertNotContains((int) $clientOffline->id, $standbyIds);
+
+        // Saat modal terbuka di Tab 1, polling Livewire harus dijeda
+        $lw->call('openRegisterModal')
+            ->assertDontSee('wire:poll.15s.visible', false)
+            ->assertSee('Auto-refresh dijeda');
     }
 
     public function test_tamper_badge_in_tab1_and_tamper_wa_settings_in_tab3(): void

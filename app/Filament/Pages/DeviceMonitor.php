@@ -33,7 +33,7 @@ class DeviceMonitor extends Page
 
     public const TAB_SETTINGS = 'settings';
 
-    public const ONLINE_THRESHOLD_MINUTES = 3;
+    public const ONLINE_THRESHOLD_SECONDS = 60;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedComputerDesktop;
 
@@ -1123,7 +1123,7 @@ class DeviceMonitor extends Page
 
         // KPI Tab 1 (Real-Time 3-Kondisi: Aktif Dipakai, Standby/Layar Kunci, Offline/Mati)
         $totalDevices = DeviceClient::query()->count();
-        $onlineThreshold = now()->subMinutes(self::ONLINE_THRESHOLD_MINUTES);
+        $onlineThreshold = now()->subSeconds(self::ONLINE_THRESHOLD_SECONDS);
 
         $onlineClientIds = DeviceClient::query()
             ->where('is_active', true)

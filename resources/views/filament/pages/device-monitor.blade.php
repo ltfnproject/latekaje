@@ -122,9 +122,14 @@
             </div>
 
             @if ($activeTab === DeviceMonitor::TAB_DEVICES)
-                <button type="button" wire:click="openRegisterModal" class="lk-dm-btn lk-dm-btn-primary">
-                    + Daftarkan PC / Laptop
-                </button>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.65rem;">
+                    <span class="lk-dm-sub" style="margin:0;font-size:0.75rem;">
+                        {{ (! $showRegisterModal && ! $showEditModal && ! $showUnlockModal && ! $showRoomUnlockModal) ? 'Live · Auto-refresh 15 dtk' : 'Auto-refresh dijeda' }}
+                    </span>
+                    <button type="button" wire:click="openRegisterModal" class="lk-dm-btn lk-dm-btn-primary">
+                        + Daftarkan PC / Laptop
+                    </button>
+                </div>
             @endif
         </div>
 
@@ -155,6 +160,10 @@
         {{-- TAB 1: PERANGKAT & PAIRING                                    --}}
         {{-- ============================================================= --}}
         @if ($activeTab === DeviceMonitor::TAB_DEVICES)
+            <div
+                @if (! $showRegisterModal && ! $showEditModal && ! $showUnlockModal && ! $showRoomUnlockModal) wire:poll.15s.visible @endif
+                style="display:flex;flex-direction:column;gap:1rem;"
+            >
             <div class="lk-dm-kpi-grid">
                 <div class="lk-dm-kpi">
                     <div class="lk-dm-kpi-label">Total Terdaftar</div>
@@ -385,6 +394,7 @@
                         </table>
                     </div>
                 @endif
+            </div>
             </div>
         @endif
 
