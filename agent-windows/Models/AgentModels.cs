@@ -127,6 +127,9 @@ namespace LatekajeAgent.Models
         [JsonPropertyName("unlock")]
         public AgentUnlockPolicy? Unlock { get; set; }
 
+        [JsonPropertyName("release_version")]
+        public string? ReleaseVersion { get; set; }
+
         [JsonPropertyName("server_time")]
         public string? ServerTime { get; set; }
     }

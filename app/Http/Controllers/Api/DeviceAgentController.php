@@ -71,6 +71,7 @@ class DeviceAgentController extends Controller
     public function poll(Request $request): JsonResponse
     {
         $client = $this->deviceClient($request);
+        $releaseVersion = trim((string) Setting::get('agent_release_version', ''));
 
         return response()->json([
             'policy_hash' => $client->policyHash(),
@@ -80,6 +81,7 @@ class DeviceAgentController extends Controller
             'popup_required' => Setting::boolean('agent_popup_required', true),
             'sync_interval_sec' => max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
             'unlock' => $client->activeUnlockPayload(),
+            'release_version' => $releaseVersion !== '' ? $releaseVersion : null,
             'server_time' => now()->toIso8601String(),
         ]);
     }

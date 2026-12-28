@@ -31,12 +31,60 @@ namespace LatekajeAgent.Services
         private readonly string _fallbackDataDir;
         private readonly SemaphoreSlim _updateLock = new SemaphoreSlim(1, 1);
 
+        public string? PendingVersion { get; private set; }
+
         public event Action<string>? UpdateStaged;
 
         public AutoUpdateService(ApiClient api, string fallbackDataDir)
         {
             _api = api;
             _fallbackDataDir = fallbackDataDir;
+        }
+
+        public bool HasPendingUpdate()
+        {
+            return TryGetPendingStagingDirectory(out _);
+        }
+
+        public bool RequestLiveApplyNow()
+        {
+            if (!TryGetPendingStagingDirectory(out string stagingDir))
+            {
+                return false;
+            }
+
+            try
+            {
+                string flagPath = Path.Combine(stagingDir, "apply-now.flag");
+                File.WriteAllText(flagPath, DateTimeOffset.Now.ToString("O"));
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool TryGetPendingStagingDirectory(out string stagingDir)
+        {
+            foreach (string candidate in new[] { ProgramDataDir, _fallbackDataDir })
+            {
+                if (string.IsNullOrWhiteSpace(candidate))
+                {
+                    continue;
+                }
+
+                string exePath = Path.Combine(candidate, "pending-update.exe");
+                string shaPath = Path.Combine(candidate, "pending-update.sha256");
+                if (File.Exists(exePath) && File.Exists(shaPath))
+                {
+                    stagingDir = candidate;
+                    return true;
+                }
+            }
+
+            stagingDir = string.Empty;
+            return false;
         }
 
         public async Task<AutoUpdateCheckResult> CheckAndStageUpdateAsync(
@@ -86,6 +134,7 @@ namespace LatekajeAgent.Services
                     string existingSha = File.ReadAllText(pendingShaPath).Trim().ToLowerInvariant();
                     if (string.Equals(existingSha, expectedSha, StringComparison.OrdinalIgnoreCase))
                     {
+                        PendingVersion = release.Version;
                         return new AutoUpdateCheckResult
                         {
                             Status = AutoUpdateStatus.AlreadyStaged,
@@ -126,6 +175,7 @@ namespace LatekajeAgent.Services
                 File.Move(tmpPath, pendingExePath, overwrite: true);
                 tmpPath = null;
                 File.WriteAllText(pendingShaPath, expectedSha);
+                PendingVersion = release.Version;
 
                 UpdateStaged?.Invoke(release.Version);
 

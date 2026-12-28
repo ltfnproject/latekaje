@@ -955,4 +955,21 @@ class DeviceAgentApiTest extends TestCase
             DeviceAgentService::buildPasswordFallbackHash($studentCode, $member->birth_date, $device['client']->device_salt)
         );
     }
+
+    public function test_poll_returns_lightweight_release_version_from_setting_cache(): void
+    {
+        $device = $this->createPairedDevice();
+
+        Setting::set('agent_release_version', '');
+        $this->withToken($device['token'])
+            ->getJson('/api/device/poll')
+            ->assertOk()
+            ->assertJsonPath('release_version', null);
+
+        Setting::set('agent_release_version', '1.4.0');
+        $this->withToken($device['token'])
+            ->getJson('/api/device/poll')
+            ->assertOk()
+            ->assertJsonPath('release_version', '1.4.0');
+    }
 }

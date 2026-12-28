@@ -910,4 +910,21 @@ class DeviceMonitorUiTest extends TestCase
             Livewire::test(DeviceMonitor::class)->assertForbidden();
         }
     }
+
+    public function test_v140_live_updater_and_install_scripts_contain_live_mode_and_anti_tamper(): void
+    {
+        $applyScript = DeviceAgentReleaseService::generateApplyUpdateScript();
+        $this->assertStringContainsString('[switch]$LiveMode', $applyScript);
+        $this->assertStringContainsString('apply-now.flag', $applyScript);
+        $this->assertStringContainsString('/api/device/bootstrap', $applyScript);
+        $this->assertStringContainsString('Start-ScheduledTask', $applyScript);
+        $this->assertStringContainsString('Get-FileHash', $applyScript);
+
+        $installScript = DeviceAgentReleaseService::generateInstallScript();
+        $this->assertStringContainsString('LATEKAJE-Lab-Agent-Updater', $installScript);
+        $this->assertStringContainsString('LATEKAJE-Lab-Agent-LiveUpdater', $installScript);
+        $this->assertStringContainsString('-LiveMode', $installScript);
+        $this->assertStringContainsString('apply-now.flag', $installScript);
+        $this->assertStringContainsString('New-TimeSpan -Minutes 2', $installScript);
+    }
 }

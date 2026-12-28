@@ -35,6 +35,7 @@ namespace LatekajeAgent
         private readonly ToolStripMenuItem _miEndSession;
         private readonly ToolStripMenuItem _miSyncNow;
         private readonly ToolStripMenuItem _miCheckUpdate;
+        private readonly ToolStripMenuItem _miApplyUpdateNow;
 
         private readonly SynchronizationContext _uiContext;
         private readonly System.Windows.Forms.Timer _heartbeatTimer;
@@ -104,6 +105,10 @@ namespace LatekajeAgent
             _miEndSession = new ToolStripMenuItem("Selesai Pakai", null, (_, _) => OnEndSessionClicked());
             _miSyncNow = new ToolStripMenuItem("Sinkronkan Sekarang", null, async (_, _) => await OnManualSyncClickedAsync());
             _miCheckUpdate = new ToolStripMenuItem("Cek Update Sekarang", null, async (_, _) => await OnManualCheckUpdateClickedAsync());
+            _miApplyUpdateNow = new ToolStripMenuItem("Pasang Update Sekarang", null, (_, _) => OnApplyUpdateNowClicked())
+            {
+                Visible = _autoUpdater.HasPendingUpdate(),
+            };
 
             _menu.Items.Add(_miUnit);
             _menu.Items.Add(_miUser);
@@ -116,6 +121,7 @@ namespace LatekajeAgent
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_miSyncNow);
             _menu.Items.Add(_miCheckUpdate);
+            _menu.Items.Add(_miApplyUpdateNow);
 
             _notifyIcon = new NotifyIcon
             {
@@ -302,11 +308,30 @@ namespace LatekajeAgent
         {
             _uiContext.Post(_ =>
             {
-                _notifyIcon.ShowBalloonTip(
-                    4500,
-                    "Update LATEKAJE-Agent Siap",
-                    $"Update LATEKAJE-Agent v{version} siap, otomatis terpasang saat PC dinyalakan ulang.",
-                    ToolTipIcon.Info);
+                RefreshTrayUi();
+
+                if (_activeSession == null)
+                {
+                    _autoUpdater.RequestLiveApplyNow();
+                    if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                    {
+                        _openCheckInForm.ShowUpdateStatus($"Update v{version} siap, memasang otomatis...");
+                    }
+
+                    _notifyIcon.ShowBalloonTip(
+                        4500,
+                        "Update LATEKAJE-Agent Siap",
+                        $"Update v{version} siap, memasang otomatis dalam ~1–2 menit tanpa restart PC.",
+                        ToolTipIcon.Info);
+                }
+                else
+                {
+                    _notifyIcon.ShowBalloonTip(
+                        4500,
+                        "Update LATEKAJE-Agent Siap",
+                        $"Update v{version} siap — akan terpasang otomatis setelah Selesai Pakai atau restart PC.",
+                        ToolTipIcon.Info);
+                }
             }, null);
         }
 
@@ -337,6 +362,11 @@ namespace LatekajeAgent
 
             _miSwitchOrCheckIn.Text = hasSession ? "Ganti Pengguna" : "Check-in / Mulai Pakai";
             _miEndSession.Enabled = hasSession;
+            bool hasPendingUpdate = _autoUpdater.HasPendingUpdate();
+            _miApplyUpdateNow.Visible = hasPendingUpdate;
+            _miApplyUpdateNow.Text = !string.IsNullOrWhiteSpace(_autoUpdater.PendingVersion)
+                ? $"Pasang Update v{_autoUpdater.PendingVersion} Sekarang"
+                : "Pasang Update Sekarang";
 
             Icon? oldIcon = _notifyIcon.Icon;
             _notifyIcon.Icon = IconHelper.CreateStatusIcon(isOnline, hasSession);
@@ -532,6 +562,14 @@ namespace LatekajeAgent
             _activeSession = null;
             _activeStartedAt = null;
             _isUnlockSession = false;
+
+            if ((string.Equals(endReason, "normal", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(endReason, "unlock_expired", StringComparison.OrdinalIgnoreCase)) &&
+                _autoUpdater.HasPendingUpdate())
+            {
+                _autoUpdater.RequestLiveApplyNow();
+            }
+
             RefreshTrayUi();
 
             if (triggerSyncAsync)
@@ -608,20 +646,83 @@ namespace LatekajeAgent
             }
         }
 
+        private void OnApplyUpdateNowClicked()
+        {
+            if (!_autoUpdater.HasPendingUpdate())
+            {
+                RefreshTrayUi();
+                return;
+            }
+
+            string verLabel = !string.IsNullOrWhiteSpace(_autoUpdater.PendingVersion)
+                ? $"v{_autoUpdater.PendingVersion}"
+                : "versi terbaru";
+
+            string prompt = _activeSession != null
+                ? $"Pasang update LATEKAJE-Agent {verLabel} sekarang?\n\nSesi aktif ({_activeSession.BorrowerName}) akan diakhiri dengan rapi dan aplikasi akan terbuka ulang dalam ~1–2 menit."
+                : $"Pasang update LATEKAJE-Agent {verLabel} sekarang?\n\nAplikasi akan ditutup sementara dan terbuka ulang otomatis dalam ~1–2 menit.";
+
+            DialogResult confirm = MessageBox.Show(
+                prompt,
+                "Pasang Update Sekarang — LATEKAJE",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (confirm != DialogResult.Yes)
+            {
+                return;
+            }
+
+            if (_activeSession != null)
+            {
+                EndActiveSession("normal", triggerSyncAsync: true);
+            }
+
+            bool flagged = _autoUpdater.RequestLiveApplyNow();
+            RefreshTrayUi();
+
+            if (flagged)
+            {
+                if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                {
+                    _openCheckInForm.ShowUpdateStatus($"Update {verLabel} siap, memasang otomatis...");
+                }
+
+                _notifyIcon.ShowBalloonTip(
+                    4500,
+                    "Memasang Update LATEKAJE-Agent",
+                    "Update sedang diterapkan oleh sistem, aplikasi akan terbuka ulang dalam ~1–2 menit.",
+                    ToolTipIcon.Info);
+            }
+        }
+
         private async Task OnManualCheckUpdateClickedAsync()
         {
             AutoUpdateCheckResult res = await _syncManager.CheckForUpdatesNowAsync();
+            RefreshTrayUi();
             switch (res.Status)
             {
                 case AutoUpdateStatus.StagedNewUpdate:
-                    // Balon notifikasi sudah ditampilkan otomatis melalui event UpdateStaged
+                    // Balon notifikasi & trigger live apply sudah dijalankan melalui event UpdateStaged
                     break;
                 case AutoUpdateStatus.AlreadyStaged:
-                    _notifyIcon.ShowBalloonTip(
-                        4000,
-                        "Update LATEKAJE-Agent Siap",
-                        $"Update LATEKAJE-Agent v{res.TargetVersion} siap, otomatis terpasang saat PC dinyalakan ulang.",
-                        ToolTipIcon.Info);
+                    if (_activeSession == null)
+                    {
+                        _autoUpdater.RequestLiveApplyNow();
+                        _notifyIcon.ShowBalloonTip(
+                            4000,
+                            "Update LATEKAJE-Agent Siap",
+                            $"Update v{res.TargetVersion} siap, memasang otomatis dalam ~1–2 menit tanpa restart PC.",
+                            ToolTipIcon.Info);
+                    }
+                    else
+                    {
+                        _notifyIcon.ShowBalloonTip(
+                            4000,
+                            "Update LATEKAJE-Agent Siap",
+                            $"Update v{res.TargetVersion} siap — akan terpasang otomatis setelah Selesai Pakai atau klik Pasang Update Sekarang.",
+                            ToolTipIcon.Info);
+                    }
                     break;
                 case AutoUpdateStatus.UpToDate:
                 case AutoUpdateStatus.NoRelease:

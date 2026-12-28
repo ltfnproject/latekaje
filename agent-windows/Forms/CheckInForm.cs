@@ -1282,6 +1282,28 @@ namespace LatekajeAgent.Forms
             }
         }
 
+        public void ShowUpdateStatus(string msg)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action(() => ShowInfo(msg)));
+                }
+                catch
+                {
+                }
+                return;
+            }
+
+            ShowInfo(msg);
+        }
+
         private void ShowError(string msg)
         {
             _lblError.ForeColor = Color.FromArgb(185, 28, 28);

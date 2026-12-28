@@ -204,6 +204,29 @@ namespace LatekajeAgent.Services
                     StatusChanged?.Invoke(true, null);
                 }
 
+                // Deteksi rilis agent baru <= 10 detik melalui field ringan poll.release_version
+                if (!string.IsNullOrWhiteSpace(poll.ReleaseVersion) &&
+                    AutoUpdateService.IsNewerVersion(poll.ReleaseVersion, ApiClient.AgentVersion))
+                {
+                    bool alreadyStagedThisVersion = _autoUpdater.HasPendingUpdate() &&
+                        string.Equals(_autoUpdater.PendingVersion, poll.ReleaseVersion.Trim(), StringComparison.OrdinalIgnoreCase);
+
+                    if (!alreadyStagedThisVersion)
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await CheckForUpdatesNowAsync().ConfigureAwait(false);
+                            }
+                            catch
+                            {
+                                // Jangan ganggu loop poll saat gagal unduh rilis
+                            }
+                        });
+                    }
+                }
+
                 AgentPolicy current = _db.GetPolicy();
                 string nextAuthMode = string.IsNullOrWhiteSpace(poll.AuthMode)
                     ? (poll.RequireDdmm ? "password" : "nis_only")

@@ -380,39 +380,105 @@ class DeviceAgentReleaseService
     }
 
     /**
-     * Hasilkan helper C:\Program Files\LATEKAJE-Agent\apply-update.ps1 untuk auto-update AtStartup (SYSTEM).
+     * Hasilkan helper C:\Program Files\LATEKAJE-Agent\apply-update.ps1 untuk auto-update AtStartup & LiveMode (SYSTEM).
      */
     public static function generateApplyUpdateScript(): string
     {
         return <<<'PS1'
 # ==============================================================================
-# LATEKAJE Lab Agent - Auto-Updater (AtStartup / NT AUTHORITY\SYSTEM)
-# Inventaris TJKT - SMK Walisongo Pecangaan
+# LATEKAJE Lab Agent - Smart Auto-Updater (AtStartup & LiveMode / SYSTEM)
+# Inventaris TJKT - SMK Walisongo Pecangaan (v1.4.0)
 # ==============================================================================
+
+param(
+    [switch]$LiveMode
+)
 
 $ErrorActionPreference = "Stop"
 
-$InstallDir = "C:\Program Files\LATEKAJE-Agent"
-$DataDir    = "C:\ProgramData\LATEKAJE-Agent\data"
-$TargetExe  = Join-Path $InstallDir "LATEKAJE-Agent.exe"
-$PendingExe = Join-Path $DataDir "pending-update.exe"
-$PendingSha = Join-Path $DataDir "pending-update.sha256"
-$PendingTmp = Join-Path $DataDir "pending-update.tmp"
-
-if (-not (Test-Path $PendingExe) -or -not (Test-Path $PendingSha)) {
-    exit 0
-}
+$InstallDir   = "C:\Program Files\LATEKAJE-Agent"
+$DataRootDir  = "C:\ProgramData\LATEKAJE-Agent"
+$DataDir      = Join-Path $DataRootDir "data"
+$ConfigPath   = Join-Path $DataRootDir "config.json"
+$TargetExe    = Join-Path $InstallDir "LATEKAJE-Agent.exe"
+$PendingExe   = Join-Path $DataDir "pending-update.exe"
+$PendingSha   = Join-Path $DataDir "pending-update.sha256"
+$PendingTmp   = Join-Path $DataDir "pending-update.tmp"
+$ApplyFlag    = Join-Path $DataDir "apply-now.flag"
+$MainTaskName = "LATEKAJE-Lab-Agent"
 
 function Remove-StagingFiles {
     Remove-Item -Path $PendingExe -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $PendingSha -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $PendingTmp -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $ApplyFlag  -Force -ErrorAction SilentlyContinue
+}
+
+# Pada LiveMode (jalan tiap 2 menit), langsung keluar (<30ms) jika belum ada flag apply-now.flag
+if ($LiveMode -and (-not (Test-Path $ApplyFlag))) {
+    exit 0
+}
+
+if (-not (Test-Path $PendingExe) -or -not (Test-Path $PendingSha)) {
+    if ($LiveMode) {
+        Remove-Item -Path $ApplyFlag -Force -ErrorAction SilentlyContinue
+    }
+    exit 0
 }
 
 try {
-    $expectedHash = (Get-Content -Path $PendingSha -Raw -ErrorAction Stop).Trim().ToLowerInvariant()
-    if ($expectedHash -notmatch '^[a-f0-9]{64}$') {
+    $localExpectedHash = (Get-Content -Path $PendingSha -Raw -ErrorAction Stop).Trim().ToLowerInvariant()
+    if ($localExpectedHash -notmatch '^[a-f0-9]{64}$') {
         Remove-StagingFiles
+        exit 0
+    }
+
+    # Hardening Anti-Tamper: verifikasi SHA-256 online ke server memakai config.json (read-only bagi Users)
+    $expectedHash = $localExpectedHash
+    $onlineVerified = $false
+
+    if (Test-Path $ConfigPath) {
+        try {
+            $cfg = Get-Content -Path $ConfigPath -Raw -ErrorAction Stop | ConvertFrom-Json
+            $serverUrl   = [string]$cfg.server_url
+            $deviceToken = [string]$cfg.device_token
+
+            if (-not [string]::IsNullOrWhiteSpace($serverUrl) -and -not [string]::IsNullOrWhiteSpace($deviceToken)) {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $bootstrapUrl = "$($serverUrl.TrimEnd('/'))/api/device/bootstrap"
+                $headers = @{
+                    "Authorization" = "Bearer $deviceToken"
+                    "Accept"        = "application/json"
+                }
+
+                $resp = Invoke-RestMethod -Method Get -Uri $bootstrapUrl -Headers $headers -TimeoutSec 6 -ErrorAction Stop
+                $serverSha = ""
+                if ($null -ne $resp -and $null -ne $resp.release -and $null -ne $resp.release.sha256) {
+                    $serverSha = ([string]$resp.release.sha256).Trim().ToLowerInvariant()
+                }
+
+                if ($serverSha -notmatch '^[a-f0-9]{64}$' -or $serverSha -ne $localExpectedHash) {
+                    # Hash tidak cocok dengan rilis resmi server -> batalkan & bersihkan staging demi keamanan
+                    Remove-StagingFiles
+                    exit 0
+                }
+
+                $expectedHash = $serverSha
+                $onlineVerified = $true
+            }
+        } catch {
+            # Offline atau gagal menjangkau server
+            if ($LiveMode) {
+                # Saat LiveMode & offline: tunda sampai online atau boot berikutnya
+                exit 0
+            }
+        }
+    } elseif ($LiveMode) {
+        # Tanpa config.json valid, LiveMode tidak diizinkan menerapkan binary
+        exit 0
+    }
+
+    if ($LiveMode -and (-not $onlineVerified)) {
         exit 0
     }
 
@@ -435,7 +501,7 @@ try {
         exit 0
     }
 
-    # Validasi hash SHA-256
+    # Validasi hash SHA-256 biner fisik
     $actualHash = (Get-FileHash -Path $PendingExe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
     if ($actualHash -ne $expectedHash) {
         Remove-StagingFiles
@@ -444,12 +510,21 @@ try {
 
     # Hentikan proses lama jika masih berjalan
     Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 600
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     Copy-Item -Path $PendingExe -Destination $TargetExe -Force
 
     Remove-StagingFiles
+
+    # Pada LiveMode: langsung jalankan kembali LATEKAJE-Agent versi baru (~2-3 detik)
+    if ($LiveMode) {
+        try {
+            Start-ScheduledTask -TaskName $MainTaskName -ErrorAction SilentlyContinue
+        } catch {
+            # Abaikan jika belum ada user logon aktif
+        }
+    }
 } catch {
     exit 0
 }
@@ -482,9 +557,10 @@ $DataDir           = "C:\ProgramData\LATEKAJE-Agent"
 $DbDataDir         = Join-Path $DataDir "data"
 $TargetExe         = Join-Path $InstallDir "LATEKAJE-Agent.exe"
 $ApplyUpdateScript = Join-Path $InstallDir "apply-update.ps1"
-$TargetCfg         = Join-Path $DataDir "config.json"
-$TaskName          = "LATEKAJE-Lab-Agent"
-$UpdaterTaskName   = "LATEKAJE-Lab-Agent-Updater"
+$TargetCfg           = Join-Path $DataDir "config.json"
+$TaskName            = "LATEKAJE-Lab-Agent"
+$UpdaterTaskName     = "LATEKAJE-Lab-Agent-Updater"
+$LiveUpdaterTaskName = "LATEKAJE-Lab-Agent-LiveUpdater"
 
 Write-Host "=== Memasang / Memperbarui LATEKAJE Lab Agent ===" -ForegroundColor Cyan
 
@@ -551,6 +627,16 @@ $UpdaterPrincipal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -Lo
 
 Register-ScheduledTask -TaskName $UpdaterTaskName -Action $UpdaterAction -Trigger $UpdaterTrigger -Settings $UpdaterSettings -Principal $UpdaterPrincipal -Description "LATEKAJE Lab Agent Auto-Updater (AtStartup SYSTEM) - Inventaris TJKT" -Force | Out-Null
 Write-Host "[OK] Windows Task Scheduler '$UpdaterTaskName' terdaftar (AtStartup / SYSTEM)." -ForegroundColor Green
+
+# 6b. Task pendamping LiveUpdater (setiap 2 menit, hanya bekerja jika ada apply-now.flag)
+$LiveUpdaterAction      = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ApplyUpdateScript`" -LiveMode" -WorkingDirectory $InstallDir
+$LiveUpdaterOnceTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 9999)
+$LiveUpdaterBootTrigger = New-ScheduledTaskTrigger -AtStartup
+$LiveUpdaterBootTrigger.Repetition = $LiveUpdaterOnceTrigger.Repetition
+$LiveUpdaterSettings    = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
+
+Register-ScheduledTask -TaskName $LiveUpdaterTaskName -Action $LiveUpdaterAction -Trigger @($LiveUpdaterOnceTrigger, $LiveUpdaterBootTrigger) -Settings $LiveUpdaterSettings -Principal $UpdaterPrincipal -Description "LATEKAJE Lab Agent Smart Live Auto-Updater (tiap 2 menit / SYSTEM) - Inventaris TJKT" -Force | Out-Null
+Write-Host "[OK] Windows Task Scheduler '$LiveUpdaterTaskName' terdaftar (Smart Live Auto-Update tiap 2 menit / SYSTEM)." -ForegroundColor Green
 
 # 7. Daftarkan Windows Task Scheduler utama (At Log On, non-blocking)
 if (Test-Path $TargetExe) {
@@ -634,9 +720,10 @@ PS1;
             '3. Klik YES saat muncul jendela izin Administrator (UAC), tunggu hingga muncul pesan Selesai.',
             '4. Setelah selesai, hapus folder sementara & file ZIP agar token tidak tertinggal.',
             '',
-            'Auto-Update Otomatis:',
-            '- Mulai v1.3.0, PC akan mengunduh versi terbaru secara otomatis di latar belakang',
-            '  dan memasangnya secara otomatis setiap kali Windows dinyalakan ulang.',
+            'Auto-Update Otomatis (Smart Live v1.4.0+):',
+            '- Mulai v1.4.0, PC akan mengunduh versi terbaru secara otomatis di latar belakang,',
+            '  memverifikasi SHA-256 langsung ke server, dan memasangnya otomatis saat idle / layar check-in',
+            '  (tanpa menunggu restart Windows) maupun setelah pengguna menekan Selesai Pakai.',
             '',
         ]);
 
@@ -716,7 +803,8 @@ PS1;
             '1. Ekstrak seluruh isi file ZIP ini ke folder sementara.',
             '2. Double-click file PASANG-LATEKAJE.bat.',
             '3. Klik YES pada jendela UAC dan tunggu hingga muncul pesan Selesai.',
-            '4. Setelah terpasang v1.3.0+, update berikutnya akan berjalan otomatis saat PC restart.',
+            '4. Setelah terpasang v1.4.0+, update berikutnya akan berjalan otomatis secara live saat idle',
+            '   atau setelah Selesai Pakai tanpa perlu menunggu restart Windows.',
             '',
         ]);
 
