@@ -317,6 +317,8 @@ class DeviceAgentService
         $client->refresh();
 
         $acceptedUuids = [];
+        $incomingActiveUuids = [];
+        $latestIncomingStartedAt = null;
 
         foreach ($sessions as $row) {
             if (! is_array($row)) {
@@ -360,6 +362,9 @@ class DeviceAgentService
                 ? $row['sync_source']
                 : DeviceUsageSession::SYNC_SOURCE_ONLINE;
 
+            $startedAt = Carbon::parse($row['started_at']);
+            $endedAt = filled($row['ended_at'] ?? null) ? Carbon::parse($row['ended_at']) : null;
+
             DeviceUsageSession::updateOrCreate(
                 ['session_uuid' => $uuid],
                 [
@@ -375,8 +380,8 @@ class DeviceAgentService
                         ? mb_substr(trim((string) $row['purpose']), 0, 255)
                         : null,
                     'tracking_level' => $trackingLevel,
-                    'started_at' => Carbon::parse($row['started_at']),
-                    'ended_at' => filled($row['ended_at'] ?? null) ? Carbon::parse($row['ended_at']) : null,
+                    'started_at' => $startedAt,
+                    'ended_at' => $endedAt,
                     'duration_minutes' => max(0, (int) ($row['duration_minutes'] ?? 0)),
                     'active_minutes' => max(0, (int) ($row['active_minutes'] ?? 0)),
                     'idle_minutes' => max(0, (int) ($row['idle_minutes'] ?? 0)),
@@ -402,6 +407,34 @@ class DeviceAgentService
             );
 
             $acceptedUuids[] = $uuid;
+
+            if ($endedAt === null && $endReason === DeviceUsageSession::END_REASON_ACTIVE) {
+                $incomingActiveUuids[] = $uuid;
+            }
+
+            if ($latestIncomingStartedAt === null || $startedAt->gt($latestIncomingStartedAt)) {
+                $latestIncomingStartedAt = $startedAt;
+            }
+        }
+
+        if ($latestIncomingStartedAt !== null) {
+            $staleQuery = DeviceUsageSession::query()
+                ->where('device_client_id', $client->id)
+                ->whereNull('ended_at')
+                ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+                ->where('started_at', '<', $latestIncomingStartedAt);
+
+            if ($incomingActiveUuids !== []) {
+                $staleQuery->whereNotIn('session_uuid', $incomingActiveUuids);
+            }
+
+            $staleQuery->get(['id', 'started_at', 'updated_at'])
+                ->each(function (DeviceUsageSession $stale) use ($now): void {
+                    $stale->update([
+                        'ended_at' => $stale->updated_at ?? $stale->started_at ?? $now,
+                        'end_reason' => DeviceUsageSession::END_REASON_UNCLEAN_RECOVERY,
+                    ]);
+                });
         }
 
         return [

@@ -13,7 +13,7 @@ namespace LatekajeAgent.Services
 {
     public sealed class ApiClient : IDisposable
     {
-        public const string AgentVersion = "1.4.2";
+        public const string AgentVersion = "1.4.3";
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -38,6 +38,7 @@ namespace LatekajeAgent.Services
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.DeviceToken);
             _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             _http.DefaultRequestHeaders.UserAgent.ParseAdd($"LATEKAJE-Agent/{AgentVersion}");
+            _http.DefaultRequestHeaders.TryAddWithoutValidation("X-Agent-Version", AgentVersion);
 
             _downloadHttp = new HttpClient
             {
@@ -45,6 +46,7 @@ namespace LatekajeAgent.Services
             };
             _downloadHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.DeviceToken);
             _downloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"LATEKAJE-Agent/{AgentVersion}");
+            _downloadHttp.DefaultRequestHeaders.TryAddWithoutValidation("X-Agent-Version", AgentVersion);
         }
 
         public async Task<BootstrapResponse> GetBootstrapAsync(CancellationToken ct = default)
@@ -56,12 +58,13 @@ namespace LatekajeAgent.Services
                 ?? throw new InvalidOperationException("Respons bootstrap kosong.");
         }
 
-        public async Task<PollResponse> PollPolicyAsync(CancellationToken ct = default)
+        public async Task<PollResponse> PollPolicyAsync(bool isIdle = false, CancellationToken ct = default)
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
 
-            using var resp = await _http.GetAsync($"{_baseUrl}/api/device/poll", timeoutCts.Token).ConfigureAwait(false);
+            string url = $"{_baseUrl}/api/device/poll?idle={(isIdle ? 1 : 0)}";
+            using var resp = await _http.GetAsync(url, timeoutCts.Token).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
             string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
             return JsonSerializer.Deserialize<PollResponse>(body, JsonOptions)

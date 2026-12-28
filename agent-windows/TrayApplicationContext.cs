@@ -208,7 +208,8 @@ namespace LatekajeAgent
                 {
                     try
                     {
-                        await _syncManager.PollPolicyLightweightAsync().ConfigureAwait(false);
+                        bool isIdle = _activeSession == null;
+                        await _syncManager.PollPolicyLightweightAsync(isIdle: isIdle).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -228,8 +229,7 @@ namespace LatekajeAgent
 
             RefreshTrayUi();
 
-            // Jalankan sync awal di background; jika Mode Khusus lokal masih aktif, langsung mulai sesi tanpa popup check-in
-            _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+            // Fast-Track UI Launch: tampilkan layar Check-in DULU sebelum background sync & operasi WMI berat
             if (_policy.Unlock?.IsCurrentlyActive() == true)
             {
                 _uiContext.Post(_ => StartUnlockSession(_policy.Unlock!), null);
@@ -238,6 +238,12 @@ namespace LatekajeAgent
             {
                 _uiContext.Post(_ => ShowCheckInPopup(), null);
             }
+
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350).ConfigureAwait(false);
+                await _syncManager.SyncNowAsync().ConfigureAwait(false);
+            });
         }
 
         private void OnPolicyAndDeviceUpdated(DeviceInfo device, AgentPolicy policy)
@@ -403,7 +409,7 @@ namespace LatekajeAgent
                 _syncManager.IsOnline,
                 async () =>
                 {
-                    await _syncManager.PollPolicyLightweightAsync();
+                    await _syncManager.PollPolicyLightweightAsync(isIdle: _activeSession == null);
                     await _syncManager.SyncNowAsync();
                 },
                 (identifier, password) => _syncManager.VerifyLoginAsync(identifier, password));
@@ -430,8 +436,6 @@ namespace LatekajeAgent
             int level = Math.Clamp(_policy.TrackingLevel, 0, 3);
             _activityTracker.ResetForNewSession(level);
 
-            HardwareTelemetry initialTelemetry = _telemetry.Collect();
-
             string borrowerName = string.IsNullOrWhiteSpace(unlock.BorrowerName)
                 ? "Mode Khusus"
                 : unlock.BorrowerName.Trim();
@@ -442,7 +446,7 @@ namespace LatekajeAgent
                 ? unlock.Note.Trim()
                 : (string.IsNullOrWhiteSpace(unlock.Mode) ? "unlock" : unlock.Mode.Trim());
 
-            _activeSession = new SessionRecord
+            var session = new SessionRecord
             {
                 SessionUuid = Guid.NewGuid().ToString(),
                 BorrowerCode = null,
@@ -458,11 +462,12 @@ namespace LatekajeAgent
                 IdleMinutes = 0,
                 EndReason = "active",
                 SyncSource = _syncManager.IsOnline ? "online" : "offline_sync",
-                TelemetryJson = JsonSerializer.Serialize(initialTelemetry),
+                TelemetryJson = null,
                 Synced = false,
             };
+            _activeSession = session;
 
-            _db.UpsertSession(_activeSession);
+            _db.UpsertSession(session);
             RefreshTrayUi();
 
             _notifyIcon.ShowBalloonTip(
@@ -471,7 +476,19 @@ namespace LatekajeAgent
                 $"Mode Khusus: {borrowerName}. Perangkat siap digunakan.",
                 ToolTipIcon.Info);
 
-            _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    HardwareTelemetry initialTelemetry = _telemetry.Collect();
+                    session.TelemetryJson = JsonSerializer.Serialize(initialTelemetry);
+                    _db.UpsertSession(session);
+                }
+                catch
+                {
+                }
+                await _syncManager.SyncNowAsync().ConfigureAwait(false);
+            });
         }
 
         private void StartNewSession(CheckInSelection sel)
@@ -483,9 +500,7 @@ namespace LatekajeAgent
             int level = Math.Clamp(_policy.TrackingLevel, 0, 3);
             _activityTracker.ResetForNewSession(level);
 
-            HardwareTelemetry initialTelemetry = _telemetry.Collect();
-
-            _activeSession = new SessionRecord
+            var session = new SessionRecord
             {
                 SessionUuid = Guid.NewGuid().ToString(),
                 BorrowerCode = sel.BorrowerCode,
@@ -501,11 +516,12 @@ namespace LatekajeAgent
                 IdleMinutes = 0,
                 EndReason = "active",
                 SyncSource = _syncManager.IsOnline ? "online" : "offline_sync",
-                TelemetryJson = JsonSerializer.Serialize(initialTelemetry),
+                TelemetryJson = null,
                 Synced = false,
             };
+            _activeSession = session;
 
-            _db.UpsertSession(_activeSession);
+            _db.UpsertSession(session);
             RefreshTrayUi();
 
             _notifyIcon.ShowBalloonTip(
@@ -514,7 +530,19 @@ namespace LatekajeAgent
                 $"Selamat praktik, {sel.BorrowerName}! Agent berjalan tenang di System Tray.",
                 ToolTipIcon.Info);
 
-            _ = Task.Run(async () => await _syncManager.SyncNowAsync());
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    HardwareTelemetry initialTelemetry = _telemetry.Collect();
+                    session.TelemetryJson = JsonSerializer.Serialize(initialTelemetry);
+                    _db.UpsertSession(session);
+                }
+                catch
+                {
+                }
+                await _syncManager.SyncNowAsync().ConfigureAwait(false);
+            });
         }
 
         private void PersistHeartbeat()

@@ -32,6 +32,8 @@ class DeviceMonitor extends Page
 
     public const TAB_SETTINGS = 'settings';
 
+    public const ONLINE_THRESHOLD_MINUTES = 3;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedComputerDesktop;
 
     protected static ?string $slug = 'device-monitor';
@@ -1106,19 +1108,35 @@ class DeviceMonitor extends Page
         $sessionDeleteUnlockedBy = DeviceAgentReleaseService::sessionDeleteUnlockedBy();
         $locations = Location::query()->orderBy('label')->get(['id', 'label']);
 
-        // KPI Tab 1
+        // KPI Tab 1 (Real-Time 3-Kondisi: Aktif Dipakai, Standby/Layar Kunci, Offline/Mati)
         $totalDevices = DeviceClient::query()->count();
-        $activeClientIds = DeviceUsageSession::query()
-            ->whereNull('ended_at')
-            ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
-            ->where('started_at', '>=', now()->subHours(24))
-            ->distinct()
-            ->pluck('device_client_id')
+        $onlineThreshold = now()->subMinutes(self::ONLINE_THRESHOLD_MINUTES);
+
+        $onlineClientIds = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereNotNull('last_seen_at')
+            ->where('last_seen_at', '>=', $onlineThreshold)
+            ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
 
+        $activeClientIds = $onlineClientIds === []
+            ? []
+            : DeviceUsageSession::query()
+                ->whereNull('ended_at')
+                ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+                ->whereIn('device_client_id', $onlineClientIds)
+                ->where('started_at', '>=', now()->subHours(24))
+                ->distinct()
+                ->pluck('device_client_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+        $standbyClientIds = array_values(array_diff($onlineClientIds, $activeClientIds));
+
         $activeCount = count($activeClientIds);
-        $offlineCount = max(0, $totalDevices - $activeCount);
+        $standbyCount = count($standbyClientIds);
+        $offlineCount = max(0, $totalDevices - count($onlineClientIds));
         $alertCount = DeviceClient::query()
             ->whereNotNull('hardware_alert')
             ->where('hardware_alert', '!=', '')
@@ -1231,10 +1249,13 @@ class DeviceMonitor extends Page
             'kpi' => [
                 'total' => $totalDevices,
                 'active' => $activeCount,
+                'standby' => $standbyCount,
                 'offline' => $offlineCount,
                 'alert' => $alertCount,
             ],
             'activeClientIds' => $activeClientIds,
+            'standbyClientIds' => $standbyClientIds,
+            'onlineClientIds' => $onlineClientIds,
             'devices' => $devices,
             'registerUnitOptions' => $registerUnitOptions,
             'sessions' => $sessions,

@@ -926,5 +926,67 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertStringContainsString('-LiveMode', $installScript);
         $this->assertStringContainsString('apply-now.flag', $installScript);
         $this->assertStringContainsString('New-TimeSpan -Minutes 2', $installScript);
+        $this->assertStringContainsString('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', $installScript);
+    }
+
+    public function test_device_monitor_tab1_distinguishes_3_realtime_states_and_never_marks_offline_pc_as_active(): void
+    {
+        $admin = $this->makeUser('admin');
+
+        // 1. PC Aktif: online (last_seen < 3 menit) + sesi active
+        $unitActive = $this->makePcUnit();
+        $clientActive = DeviceAgentService::registerOrPair($unitActive['item'])['client'];
+        $clientActive->update(['last_seen_at' => now()->subMinute()]);
+        DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $clientActive->id,
+            'asset_item_id' => $unitActive['item']->id,
+            'borrower_name' => 'Siswa Aktif',
+            'tracking_level' => 2,
+            'started_at' => now()->subMinutes(10),
+            'ended_at' => null,
+            'duration_minutes' => 10,
+            'end_reason' => DeviceUsageSession::END_REASON_ACTIVE,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        // 2. PC Standby: online (last_seen < 3 menit) tanpa sesi active
+        $unitStandby = $this->makePcUnit();
+        $clientStandby = DeviceAgentService::registerOrPair($unitStandby['item'])['client'];
+        $clientStandby->update(['last_seen_at' => now()->subSeconds(45)]);
+
+        // 3. PC Offline: last_seen > 3 menit meskipun ada sesi active nyangkut
+        $unitOffline = $this->makePcUnit();
+        $clientOffline = DeviceAgentService::registerOrPair($unitOffline['item'])['client'];
+        $clientOffline->update(['last_seen_at' => now()->subMinutes(10)]);
+        DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $clientOffline->id,
+            'asset_item_id' => $unitOffline['item']->id,
+            'borrower_name' => 'Siswa Nyangkut Offline',
+            'tracking_level' => 2,
+            'started_at' => now()->subMinutes(30),
+            'ended_at' => null,
+            'duration_minutes' => 20,
+            'end_reason' => DeviceUsageSession::END_REASON_ACTIVE,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        $this->actingAs($admin);
+        $lw = Livewire::test(DeviceMonitor::class)
+            ->assertSee('Aktif Dipakai')
+            ->assertSee('Standby (Layar Kunci)')
+            ->assertSee('Offline / Mati');
+
+        $viewData = $lw->viewData('activeClientIds');
+        $standbyIds = $lw->viewData('standbyClientIds');
+
+        $this->assertContains((int) $clientActive->id, $viewData);
+        $this->assertNotContains((int) $clientStandby->id, $viewData);
+        $this->assertNotContains((int) $clientOffline->id, $viewData);
+
+        $this->assertContains((int) $clientStandby->id, $standbyIds);
+        $this->assertNotContains((int) $clientActive->id, $standbyIds);
+        $this->assertNotContains((int) $clientOffline->id, $standbyIds);
     }
 }

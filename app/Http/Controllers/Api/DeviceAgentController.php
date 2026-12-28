@@ -26,6 +26,7 @@ class DeviceAgentController extends Controller
     public function bootstrap(Request $request): JsonResponse
     {
         $client = $this->deviceClient($request);
+        $this->touchClientPresence($client, $request);
         $client->loadMissing(['assetItem.asset', 'assetItem.location']);
 
         $requireDdmm = $client->effectiveRequireDdmm();
@@ -71,6 +72,23 @@ class DeviceAgentController extends Controller
     public function poll(Request $request): JsonResponse
     {
         $client = $this->deviceClient($request);
+        $this->touchClientPresence($client, $request);
+
+        if ($request->boolean('idle')) {
+            DeviceUsageSession::query()
+                ->where('device_client_id', $client->id)
+                ->whereNull('ended_at')
+                ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+                ->where('started_at', '<', now()->subSeconds(30))
+                ->get(['id', 'started_at', 'updated_at'])
+                ->each(function (DeviceUsageSession $stale): void {
+                    $stale->update([
+                        'ended_at' => $stale->updated_at ?? $stale->started_at ?? now(),
+                        'end_reason' => DeviceUsageSession::END_REASON_UNCLEAN_RECOVERY,
+                    ]);
+                });
+        }
+
         $releaseVersion = trim((string) Setting::get('agent_release_version', ''));
 
         return response()->json([
@@ -413,6 +431,38 @@ class DeviceAgentController extends Controller
         abort_unless($client instanceof DeviceClient, 401, 'Perangkat belum terautentikasi.');
 
         return $client;
+    }
+
+    private function touchClientPresence(DeviceClient $client, Request $request): void
+    {
+        $rawVersion = trim((string) ($request->header('X-Agent-Version') ?: $request->query('v', '')));
+        $agentVersion = mb_substr(preg_replace('/[^0-9A-Za-z.\-_]/', '', $rawVersion) ?? '', 0, 32);
+
+        $needsLastSeen = $client->last_seen_at === null || $client->last_seen_at->lt(now()->subSeconds(30));
+        $needsVersion = $agentVersion !== '' && $agentVersion !== (string) ($client->agent_version ?? '');
+
+        if (! $needsLastSeen && ! $needsVersion) {
+            return;
+        }
+
+        $updates = [];
+
+        if ($needsLastSeen) {
+            $updates['last_seen_at'] = now();
+        }
+
+        if ($needsVersion) {
+            $updates['agent_version'] = $agentVersion;
+        }
+
+        $ip = trim((string) $request->ip());
+        if ($ip !== '' && ($client->last_ip === null || $client->last_ip === '' || $client->last_ip !== $ip)) {
+            $updates['last_ip'] = mb_substr($ip, 0, 45);
+        }
+
+        if ($updates !== []) {
+            $client->update($updates);
+        }
     }
 
     /**

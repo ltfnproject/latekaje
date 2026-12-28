@@ -44,6 +44,7 @@ namespace LatekajeAgent.Forms
         private readonly TextureBrush _dotGridBrush;
 
         private readonly System.Windows.Forms.Timer _clockTimer;
+        private System.Windows.Forms.Timer? _fadeTimer;
         private readonly Label _lblClockTime;
         private readonly Label _lblClockDate;
 
@@ -496,10 +497,12 @@ namespace LatekajeAgent.Forms
                 PositionControls();
                 Activate();
                 _boxIdentifier.InnerTextBox.Focus();
+                StartSmoothFadeIn();
             };
 
             ApplyTheme();
             ApplyState();
+            Opacity = _policy.PopupRequired ? 0.0 : 1.0;
             LookupExactIdentifier(string.Empty);
         }
 
@@ -919,6 +922,8 @@ namespace LatekajeAgent.Forms
             }
             else
             {
+                StopFadeTimer();
+                Opacity = 1.0;
                 WindowState = FormWindowState.Normal;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
                 ControlBox = true;
@@ -1610,10 +1615,49 @@ namespace LatekajeAgent.Forms
             }
         }
 
+        private void StartSmoothFadeIn()
+        {
+            if (!_policy.PopupRequired)
+            {
+                StopFadeTimer();
+                Opacity = 1.0;
+                return;
+            }
+
+            StopFadeTimer();
+            Opacity = 0.0;
+            _fadeTimer = new System.Windows.Forms.Timer { Interval = 15 };
+            _fadeTimer.Tick += (_, _) =>
+            {
+                double next = Opacity + 0.08;
+                if (next >= 1.0)
+                {
+                    Opacity = 1.0;
+                    StopFadeTimer();
+                }
+                else
+                {
+                    Opacity = next;
+                }
+            };
+            _fadeTimer.Start();
+        }
+
+        private void StopFadeTimer()
+        {
+            if (_fadeTimer != null)
+            {
+                _fadeTimer.Stop();
+                _fadeTimer.Dispose();
+                _fadeTimer = null;
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                StopFadeTimer();
                 _clockTimer.Stop();
                 _clockTimer.Dispose();
                 _logoImage?.Dispose();

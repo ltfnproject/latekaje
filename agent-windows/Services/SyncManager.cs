@@ -187,7 +187,7 @@ namespace LatekajeAgent.Services
             return result;
         }
 
-        public async Task<bool> PollPolicyLightweightAsync(CancellationToken ct = default)
+        public async Task<bool> PollPolicyLightweightAsync(bool isIdle = false, CancellationToken ct = default)
         {
             if (!await _pollLock.WaitAsync(0, ct).ConfigureAwait(false))
             {
@@ -196,7 +196,7 @@ namespace LatekajeAgent.Services
 
             try
             {
-                PollResponse poll = await _api.PollPolicyAsync(ct).ConfigureAwait(false);
+                PollResponse poll = await _api.PollPolicyAsync(isIdle, ct).ConfigureAwait(false);
                 bool wasOnline = IsOnline;
                 IsOnline = true;
                 if (!wasOnline)

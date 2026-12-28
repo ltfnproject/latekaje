@@ -25,6 +25,7 @@
         .lk-dm-kpi-label { font-size: 0.78rem; color: var(--lk-text-muted); font-weight: 600; }
         .lk-dm-kpi-val { font-size: 1.6rem; font-weight: 800; margin-top: 0.2rem; color: var(--lk-text); }
         .lk-dm-kpi-val.is-success { color: var(--lk-success-text); }
+        .lk-dm-kpi-val.is-info { color: var(--lk-info-text); }
         .lk-dm-kpi-val.is-danger { color: var(--lk-danger-text); }
         .lk-dm-card {
             background: var(--lk-surface); border: 1px solid var(--lk-border-subtle); border-radius: 0.75rem;
@@ -160,11 +161,15 @@
                     <div class="lk-dm-kpi-val">{{ number_format($kpi['total']) }}</div>
                 </div>
                 <div class="lk-dm-kpi">
-                    <div class="lk-dm-kpi-label">Aktif Dipakai (24 Jam)</div>
+                    <div class="lk-dm-kpi-label">🟢 Aktif Dipakai</div>
                     <div class="lk-dm-kpi-val is-success">{{ number_format($kpi['active']) }}</div>
                 </div>
                 <div class="lk-dm-kpi">
-                    <div class="lk-dm-kpi-label">Offline / Idle</div>
+                    <div class="lk-dm-kpi-label">🔵 Standby (Layar Kunci)</div>
+                    <div class="lk-dm-kpi-val is-info">{{ number_format($kpi['standby']) }}</div>
+                </div>
+                <div class="lk-dm-kpi">
+                    <div class="lk-dm-kpi-label">⚫ Offline / Mati</div>
                     <div class="lk-dm-kpi-val">{{ number_format($kpi['offline']) }}</div>
                 </div>
                 <div class="lk-dm-kpi">
@@ -224,6 +229,7 @@
                                 @foreach ($devices as $dc)
                                     @php
                                         $isInUse = in_array((int) $dc->id, $activeClientIds, true);
+                                        $isStandby = in_array((int) $dc->id, $standbyClientIds, true);
                                         $effLevel = $dc->effectiveTrackingLevel();
                                         $effDdmm = $dc->effectiveRequireDdmm();
                                         $effAuthMode = $dc->effectiveAuthMode();
@@ -256,11 +262,11 @@
                                             @if (! $dc->is_active)
                                                 <span class="lk-dm-badge lk-dm-badge-danger">Nonaktif</span>
                                             @elseif ($isInUse)
-                                                <span class="lk-dm-badge lk-dm-badge-success">Sedang Dipakai</span>
-                                            @elseif ($dc->last_seen_at && $dc->last_seen_at->gt(now()->subMinutes(15)))
-                                                <span class="lk-dm-badge lk-dm-badge-info">Online / Idle</span>
+                                                <span class="lk-dm-badge lk-dm-badge-success">🟢 Aktif Dipakai</span>
+                                            @elseif ($isStandby)
+                                                <span class="lk-dm-badge lk-dm-badge-info">🔵 Standby (Layar Kunci)</span>
                                             @else
-                                                <span class="lk-dm-badge lk-dm-badge-muted">Offline</span>
+                                                <span class="lk-dm-badge lk-dm-badge-muted">⚫ Offline / Mati</span>
                                             @endif
 
                                             @if ($dc->isUnlockActive())

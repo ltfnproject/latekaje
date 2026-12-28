@@ -387,7 +387,7 @@ class DeviceAgentReleaseService
         return <<<'PS1'
 # ==============================================================================
 # LATEKAJE Lab Agent - Smart Auto-Updater (AtStartup & LiveMode / SYSTEM)
-# Inventaris TJKT - SMK Walisongo Pecangaan (v1.4.0)
+# Inventaris TJKT - SMK Walisongo Pecangaan (v1.4.3)
 # ==============================================================================
 
 param(
@@ -648,6 +648,10 @@ if (Test-Path $TargetExe) {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Description "LATEKAJE Lab Agent - Inventaris TJKT SMK Walisongo Pecangaan" -Force | Out-Null
     Write-Host "[OK] Windows Task Scheduler '$TaskName' terdaftar (At Log On)." -ForegroundColor Green
 
+    # 7b. Daftarkan juga Registry Startup cepat (HKLM\...\Run) — Single Instance Mutex menjamin tidak ada proses ganda
+    Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name $TaskName -Value "`"$TargetExe`""
+    Write-Host "[OK] Registry Startup cepat HKLM\...\Run '$TaskName' terdaftar." -ForegroundColor Green
+
     # 8. Jalankan agent sekarang melalui Task Scheduler agar konteks hak akses konsisten
     try {
         Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
@@ -720,8 +724,8 @@ PS1;
             '3. Klik YES saat muncul jendela izin Administrator (UAC), tunggu hingga muncul pesan Selesai.',
             '4. Setelah selesai, hapus folder sementara & file ZIP agar token tidak tertinggal.',
             '',
-            'Auto-Update Otomatis (Smart Live v1.4.0+):',
-            '- Mulai v1.4.0, PC akan mengunduh versi terbaru secara otomatis di latar belakang,',
+            'Auto-Update Otomatis (Smart Live v1.4.3+):',
+            '- Mulai v1.4.3, PC akan mengunduh versi terbaru secara otomatis di latar belakang,',
             '  memverifikasi SHA-256 langsung ke server, dan memasangnya otomatis saat idle / layar check-in',
             '  (tanpa menunggu restart Windows) maupun setelah pengguna menekan Selesai Pakai.',
             '',
@@ -803,7 +807,7 @@ PS1;
             '1. Ekstrak seluruh isi file ZIP ini ke folder sementara.',
             '2. Double-click file PASANG-LATEKAJE.bat.',
             '3. Klik YES pada jendela UAC dan tunggu hingga muncul pesan Selesai.',
-            '4. Setelah terpasang v1.4.0+, update berikutnya akan berjalan otomatis secara live saat idle',
+            '4. Setelah terpasang v1.4.3+, update berikutnya akan berjalan otomatis secara live saat idle',
             '   atau setelah Selesai Pakai tanpa perlu menunggu restart Windows.',
             '',
         ]);

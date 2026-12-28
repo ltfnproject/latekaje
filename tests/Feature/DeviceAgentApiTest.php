@@ -972,4 +972,102 @@ class DeviceAgentApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('release_version', '1.4.0');
     }
+
+    public function test_poll_updates_last_seen_agent_version_and_auto_closes_stale_active_session_when_idle(): void
+    {
+        $device = $this->createPairedDevice();
+        $client = $device['client'];
+        $client->update([
+            'last_seen_at' => now()->subMinutes(5),
+            'agent_version' => '1.4.2',
+        ]);
+
+        // Sesi nyangkut lama (> 30 detik lalu)
+        $staleSession = DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $client->id,
+            'asset_item_id' => $device['item']->id,
+            'borrower_name' => 'Siswa Nyangkut',
+            'tracking_level' => 2,
+            'started_at' => now()->subMinutes(20),
+            'ended_at' => null,
+            'duration_minutes' => 15,
+            'end_reason' => DeviceUsageSession::END_REASON_ACTIVE,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        // Sesi yang baru saja dimulai 5 detik lalu (tidak boleh ditutup oleh idle poll)
+        $veryRecentSession = DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $client->id,
+            'asset_item_id' => $device['item']->id,
+            'borrower_name' => 'Siswa Baru Mulai',
+            'tracking_level' => 2,
+            'started_at' => now()->subSeconds(5),
+            'ended_at' => null,
+            'duration_minutes' => 0,
+            'end_reason' => DeviceUsageSession::END_REASON_ACTIVE,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        $this->withToken($device['token'])
+            ->withHeader('X-Agent-Version', '1.4.3')
+            ->getJson('/api/device/poll?idle=1')
+            ->assertOk();
+
+        $client->refresh();
+        $this->assertSame('1.4.3', $client->agent_version);
+        $this->assertNotNull($client->last_seen_at);
+        $this->assertTrue($client->last_seen_at->gt(now()->subSeconds(10)));
+
+        $staleSession->refresh();
+        $this->assertNotNull($staleSession->ended_at);
+        $this->assertSame(DeviceUsageSession::END_REASON_UNCLEAN_RECOVERY, $staleSession->end_reason);
+
+        $veryRecentSession->refresh();
+        $this->assertNull($veryRecentSession->ended_at);
+        $this->assertSame(DeviceUsageSession::END_REASON_ACTIVE, $veryRecentSession->end_reason);
+    }
+
+    public function test_sessions_sync_auto_closes_stale_active_sessions_when_newer_session_arrives(): void
+    {
+        $device = $this->createPairedDevice();
+        $client = $device['client'];
+
+        $staleSession = DeviceUsageSession::create([
+            'session_uuid' => (string) Str::uuid(),
+            'device_client_id' => $client->id,
+            'asset_item_id' => $device['item']->id,
+            'borrower_name' => 'Sesi Lama Nyangkut',
+            'tracking_level' => 2,
+            'started_at' => now()->subHours(2),
+            'ended_at' => null,
+            'duration_minutes' => 30,
+            'end_reason' => DeviceUsageSession::END_REASON_ACTIVE,
+            'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+        ]);
+
+        $newUuid = (string) Str::uuid();
+        $this->withToken($device['token'])
+            ->postJson('/api/device/sessions/sync', [
+                'sessions' => [[
+                    'session_uuid' => $newUuid,
+                    'borrower_name' => 'Siswa Baru Aktif',
+                    'tracking_level' => 2,
+                    'started_at' => now()->subMinute()->toIso8601String(),
+                    'end_reason' => DeviceUsageSession::END_REASON_ACTIVE,
+                    'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('accepted_uuids.0', $newUuid);
+
+        $staleSession->refresh();
+        $this->assertNotNull($staleSession->ended_at);
+        $this->assertSame(DeviceUsageSession::END_REASON_UNCLEAN_RECOVERY, $staleSession->end_reason);
+
+        $newSession = DeviceUsageSession::where('session_uuid', $newUuid)->firstOrFail();
+        $this->assertNull($newSession->ended_at);
+        $this->assertSame(DeviceUsageSession::END_REASON_ACTIVE, $newSession->end_reason);
+    }
 }

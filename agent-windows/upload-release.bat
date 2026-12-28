@@ -7,8 +7,8 @@ cd /d "%~dp0"
 set "BASE_URL=https://inv.tjkt.smkw9jepara.sch.id/api/v1"
 if not "!LATEKAJE_API_BASE_URL!"=="" set "BASE_URL=!LATEKAJE_API_BASE_URL!"
 set "EXE_PATH=dist\LATEKAJE-Agent.exe"
-set "DEFAULT_VER=1.4.2"
-set "DEFAULT_CHANGELOG=Redesign UI Kiosk Modern Split-Screen berlogo TJKT SMKW9, Dual Theme Light (default) & Dark, ikon vektor tajam GDI+, dan badge versi v1.4.2."
+set "DEFAULT_VER=1.4.3"
+set "DEFAULT_CHANGELOG=Status PC real-time 3-kondisi + auto-cleanup sesi nyangkut (X-Agent-Version & poll?idle=1), ReadyToRun fast startup, Registry HKLM Run, dan smooth fade-in Welcome Screen."
 
 echo ====================================================================
 echo   LATEKAJE v4 - Upload Rilis Binary Agent via REST API v1
