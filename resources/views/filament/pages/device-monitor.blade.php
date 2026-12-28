@@ -281,6 +281,15 @@
                                                 </div>
                                             @endif
 
+                                            @php $tamper = $recentTampers[(int) $dc->id] ?? null; @endphp
+                                            @if ($tamper)
+                                                <div style="margin-top:0.3rem;">
+                                                    <span class="lk-dm-badge lk-dm-badge-danger" style="white-space:normal;">
+                                                        🚨 Sempat Dimatikan ({{ $tamper['time'] }} · {{ $tamper['borrower'] }})
+                                                    </span>
+                                                </div>
+                                            @endif
+
                                             <div class="lk-dm-sub" style="margin-top:0.25rem;">
                                                 {{ $dc->last_seen_at ? $dc->last_seen_at->diffForHumans() : 'Belum pernah sync' }}
                                             </div>
@@ -772,6 +781,18 @@
                                 />
                                 @error('settingTechnicianPin') <span class="lk-dm-err">{{ $message }}</span> @enderror
                             </label>
+
+                            <label class="lk-dm-field">
+                                <span>Nomor / JID WA Khusus Alert Anti-Tamper (Opsional — kosongkan untuk memakai target Pengaturan WA utama)</span>
+                                <input
+                                    type="text"
+                                    wire:model="settingTamperWaTarget"
+                                    maxlength="120"
+                                    placeholder="Kosongkan untuk target WA utama (cth: 62812xxx atau 120363xxx@g.us)"
+                                    class="lk-dm-input"
+                                />
+                                @error('settingTamperWaTarget') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
                         </div>
 
                         <div style="display:flex;flex-wrap:wrap;gap:1.2rem;">
@@ -783,6 +804,11 @@
                             <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.85rem;cursor:pointer;">
                                 <input type="checkbox" wire:model="settingPopupRequired" />
                                 <span>Popup Check-in Wajib Diisi Saat Login Windows</span>
+                            </label>
+
+                            <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.85rem;cursor:pointer;">
+                                <input type="checkbox" wire:model="settingTamperWaEnabled" />
+                                <span>Kirim Alert WhatsApp Otomatis Jika Agent Dimatikan Paksa (Anti-Tamper)</span>
                             </label>
                         </div>
 

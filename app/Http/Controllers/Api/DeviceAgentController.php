@@ -9,13 +9,17 @@ use App\Models\DeviceUsageSession;
 use App\Models\Member;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use App\Services\DamageTicketService;
 use App\Services\DeviceAgentReleaseService;
 use App\Services\DeviceAgentService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -423,6 +427,124 @@ class DeviceAgentController extends Controller
             'severity' => $ticket->severity,
             'status' => $ticket->status,
         ], 201);
+    }
+
+    public function tamperAlert(Request $request): JsonResponse
+    {
+        $client = $this->deviceClient($request);
+        $this->touchClientPresence($client, $request);
+
+        $validated = $request->validate([
+            'event' => ['nullable', 'string', Rule::in(['process_killed', 'service_stopped'])],
+            'last_borrower_name' => ['nullable', 'string', 'max:150'],
+            'last_borrower_code' => ['nullable', 'string', 'max:64'],
+            'last_borrower_group' => ['nullable', 'string', 'max:80'],
+            'detected_at' => ['nullable', 'date'],
+            'revived' => ['nullable', 'boolean'],
+        ]);
+
+        $event = (string) ($validated['event'] ?? 'process_killed');
+        $lastBorrowerName = filled($validated['last_borrower_name'] ?? null)
+            ? trim((string) $validated['last_borrower_name'])
+            : null;
+        $lastBorrowerCode = filled($validated['last_borrower_code'] ?? null)
+            ? trim((string) $validated['last_borrower_code'])
+            : null;
+        $lastBorrowerGroup = filled($validated['last_borrower_group'] ?? null)
+            ? trim((string) $validated['last_borrower_group'])
+            : null;
+        $detectedAt = filled($validated['detected_at'] ?? null)
+            ? Carbon::parse((string) $validated['detected_at'])
+            : now();
+        $revived = array_key_exists('revived', $validated) && $validated['revived'] !== null
+            ? (bool) $validated['revived']
+            : true;
+
+        $client->loadMissing(['assetItem.asset', 'assetItem.location']);
+
+        $assetQr = (string) ($client->assetItem?->nomor_seri_atau_qr ?? "UNIT-{$client->asset_item_id}");
+        $assetName = (string) ($client->assetItem?->asset?->nama_alat ?? 'PC / Laptop TJKT');
+        $location = (string) ($client->assetItem?->location?->label ?? '-');
+
+        $descUser = $lastBorrowerName !== null
+            ? "pengguna terakhir: {$lastBorrowerName}"
+            : 'Belum check-in / Layar Kunci';
+
+        ActivityLogger::log(
+            'device_agent.tamper_detected',
+            "Anti-Tamper ({$event}) pada {$assetQr} — {$assetName} ({$descUser})",
+            $client,
+            [
+                'device_client_id' => $client->id,
+                'asset_qr' => $assetQr,
+                'asset_name' => $assetName,
+                'location' => $location,
+                'event' => $event,
+                'last_borrower_name' => $lastBorrowerName,
+                'last_borrower_code' => $lastBorrowerCode,
+                'last_borrower_group' => $lastBorrowerGroup,
+                'detected_at' => $detectedAt->toIso8601String(),
+                'revived' => $revived,
+            ],
+        );
+
+        $waDispatched = false;
+        $waThrottled = false;
+
+        if (Setting::boolean('agent_tamper_wa_enabled', true) && Setting::boolean('gowa_enabled')) {
+            $cooldownKey = "device_tamper_wa_cooldown:{$client->id}";
+            if (Cache::add($cooldownKey, true, now()->addMinutes(10))) {
+                if ($lastBorrowerName !== null) {
+                    $detailParts = array_values(array_filter(
+                        [$lastBorrowerGroup, $lastBorrowerCode],
+                        fn (?string $v): bool => $v !== null && $v !== '',
+                    ));
+                    $userLabel = $detailParts !== []
+                        ? "{$lastBorrowerName} (".implode(' / ', $detailParts).')'
+                        : $lastBorrowerName;
+                } else {
+                    $userLabel = 'Belum check-in / Layar Kunci';
+                }
+
+                if ($event === 'service_stopped') {
+                    $statusText = $revived
+                        ? 'Layanan Watchdog dihentikan paksa dan telah dihidupkan ulang otomatis.'
+                        : 'Layanan Watchdog dihentikan paksa dan belum berhasil dihidupkan ulang otomatis.';
+                } else {
+                    $statusText = $revived
+                        ? 'Agent dimatikan paksa (Task Manager / taskkill) dan telah dihidupkan ulang otomatis.'
+                        : 'Agent dimatikan paksa (Task Manager / taskkill) dan belum berhasil dihidupkan ulang otomatis.';
+                }
+
+                $detectedWib = $detectedAt->copy()->setTimezone('Asia/Jakarta')->format('d M Y H:i').' WIB';
+                $waMessage = implode("\n", [
+                    "Unit: {$assetQr} — {$assetName}",
+                    "Lokasi: {$location}",
+                    "Pengguna Terakhir: {$userLabel}",
+                    "Status: {$statusText}",
+                    "Waktu Deteksi: {$detectedWib}",
+                ]);
+
+                $customTarget = trim((string) Setting::get('agent_tamper_wa_target', ''));
+                $artisanParams = array_filter([
+                    'message' => $waMessage,
+                    '--title' => 'PERINGATAN ANTI-TAMPER LAB TJKT',
+                    '--target' => $customTarget !== '' ? $customTarget : null,
+                ], fn ($v): bool => $v !== null);
+
+                Artisan::call('system:notify-wa', $artisanParams);
+                $waDispatched = true;
+            } else {
+                $waThrottled = true;
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'logged' => true,
+            'wa_dispatched' => $waDispatched,
+            'wa_throttled' => $waThrottled,
+        ]);
     }
 
     private function deviceClient(Request $request): DeviceClient

@@ -814,6 +814,9 @@ namespace LatekajeAgent.Forms
 
             try
             {
+                // Tulis penanda graceful-exit sebelum shutdown agar Watchdog tidak false-alarm
+                WatchdogStateFiles.WriteGracefulExitFlag();
+
                 Process.Start(new ProcessStartInfo("shutdown", "/s /t 0")
                 {
                     CreateNoWindow = true,

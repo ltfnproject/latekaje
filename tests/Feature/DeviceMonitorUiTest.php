@@ -989,4 +989,92 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertNotContains((int) $clientActive->id, $standbyIds);
         $this->assertNotContains((int) $clientOffline->id, $standbyIds);
     }
+
+    public function test_tamper_badge_in_tab1_and_tamper_wa_settings_in_tab3(): void
+    {
+        $admin = $this->makeUser('admin');
+
+        $unitRecent = $this->makePcUnit();
+        $clientRecent = DeviceAgentService::registerOrPair($unitRecent['item'])['client'];
+
+        $unitOld = $this->makePcUnit();
+        $clientOld = DeviceAgentService::registerOrPair($unitOld['item'])['client'];
+
+        // Kejadian tamper 10 menit lalu -> HARUS muncul badge di Tab 1
+        ActivityLog::create([
+            'user_id' => null,
+            'action' => 'device_agent.tamper_detected',
+            'subject_type' => 'DeviceClient',
+            'subject_id' => $clientRecent->id,
+            'description' => 'Anti-Tamper test recent',
+            'properties' => [
+                'device_client_id' => $clientRecent->id,
+                'event' => 'process_killed',
+                'last_borrower_name' => 'Rizky XI TJKT A',
+                'detected_at' => now()->subMinutes(10)->toIso8601String(),
+                'revived' => true,
+            ],
+            'created_at' => now()->subMinutes(10),
+        ]);
+
+        // Kejadian tamper 30 jam lalu -> TIDAK boleh muncul badge di Tab 1
+        ActivityLog::create([
+            'user_id' => null,
+            'action' => 'device_agent.tamper_detected',
+            'subject_type' => 'DeviceClient',
+            'subject_id' => $clientOld->id,
+            'description' => 'Anti-Tamper test old',
+            'properties' => [
+                'device_client_id' => $clientOld->id,
+                'event' => 'process_killed',
+                'last_borrower_name' => 'Siswa Lama 30 Jam',
+                'detected_at' => now()->subHours(30)->toIso8601String(),
+                'revived' => true,
+            ],
+            'created_at' => now()->subHours(30),
+        ]);
+
+        $this->actingAs($admin);
+
+        Livewire::test(DeviceMonitor::class)
+            ->assertSee('Sempat Dimatikan')
+            ->assertSee('Rizky XI TJKT A')
+            ->assertDontSee('Siswa Lama 30 Jam');
+
+        // Tab 3: simpan pengaturan anti-tamper WA
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SETTINGS)
+            ->assertSee('Kirim Alert WhatsApp Otomatis Jika Agent Dimatikan Paksa (Anti-Tamper)')
+            ->set('settingTamperWaEnabled', false)
+            ->set('settingTamperWaTarget', '120363999888@g.us')
+            ->call('saveGlobalSettings')
+            ->assertHasNoErrors();
+
+        $this->assertFalse(Setting::boolean('agent_tamper_wa_enabled'));
+        $this->assertSame('120363999888@g.us', (string) Setting::get('agent_tamper_wa_target'));
+
+        // Muat ulang komponen -> nilai tersimpan dimuat kembali dengan akurat
+        Livewire::test(DeviceMonitor::class)
+            ->assertSet('settingTamperWaEnabled', false)
+            ->assertSet('settingTamperWaTarget', '120363999888@g.us');
+    }
+
+    public function test_v144_watchdog_and_apply_update_scripts_contain_service_and_lock_handling(): void
+    {
+        $applyScript = DeviceAgentReleaseService::generateApplyUpdateScript();
+        $this->assertStringContainsString('LATEKAJEWatchdog', $applyScript);
+        $this->assertStringContainsString('Stop-Service', $applyScript);
+        $this->assertStringContainsString('Start-Service', $applyScript);
+        $this->assertStringContainsString('updating.flag', $applyScript);
+
+        $installScript = DeviceAgentReleaseService::generateInstallScript();
+        $this->assertStringContainsString('LATEKAJEWatchdog', $installScript);
+        $this->assertStringContainsString('Stop-Service', $installScript);
+        $this->assertStringContainsString('Start-Service', $installScript);
+        $this->assertStringContainsString('updating.flag', $installScript);
+        $this->assertStringContainsString('--watchdog', $installScript);
+        $this->assertStringContainsString('sc.exe create', $installScript);
+        $this->assertStringContainsString('sc.exe config', $installScript);
+        $this->assertStringContainsString('sc.exe failure', $installScript);
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ActivityLog;
 use App\Models\Asset;
 use App\Models\AssetItem;
 use App\Models\DamageTicket;
@@ -14,8 +15,10 @@ use App\Models\User;
 use App\Services\DeviceAgentReleaseService;
 use App\Services\DeviceAgentService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -1069,5 +1072,127 @@ class DeviceAgentApiTest extends TestCase
         $newSession = DeviceUsageSession::where('session_uuid', $newUuid)->firstOrFail();
         $this->assertNull($newSession->ended_at);
         $this->assertSame(DeviceUsageSession::END_REASON_ACTIVE, $newSession->end_reason);
+    }
+
+    public function test_tamper_alert_logs_activity_sends_wa_with_cooldown_and_respects_toggle(): void
+    {
+        config(['latekaje.safe_url_allowed_hosts' => ['gowa.smkw9.test']]);
+
+        Http::fake([
+            'https://gowa.smkw9.test/send/message' => Http::response([
+                'code' => 'SUCCESS',
+                'message' => 'Message sent',
+            ], 200),
+        ]);
+
+        Setting::set('gowa_enabled', '1');
+        Setting::set('wa_provider', 'gowa');
+        Setting::set('gowa_base_url', 'https://gowa.smkw9.test');
+        Setting::set('gowa_relay_url', '');
+        Setting::set('gowa_target', '120363011223344@g.us');
+        Setting::set('agent_tamper_wa_enabled', '1');
+        Setting::set('agent_tamper_wa_target', '120363099988877@g.us');
+
+        $deviceA = $this->createPairedDevice();
+        $deviceB = $this->createPairedDevice();
+
+        // 0. Tanpa token -> 401
+        $this->postJson('/api/device/tamper-alert', ['event' => 'process_killed'])
+            ->assertStatus(401);
+
+        // 1. Request pertama -> catat ActivityLog & kirim WA via GOWA ke target khusus anti-tamper
+        $this->withToken($deviceA['token'])
+            ->withHeader('X-Agent-Version', '1.4.4')
+            ->postJson('/api/device/tamper-alert', [
+                'event' => 'process_killed',
+                'last_borrower_name' => 'Budi Siswa',
+                'last_borrower_code' => '24001',
+                'last_borrower_group' => 'XI TJKT A',
+                'detected_at' => now()->toIso8601String(),
+                'revived' => true,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'logged' => true,
+                'wa_dispatched' => true,
+                'wa_throttled' => false,
+            ]);
+
+        $log = ActivityLog::query()
+            ->where('action', 'device_agent.tamper_detected')
+            ->where('subject_id', $deviceA['client']->id)
+            ->latest('id')
+            ->first();
+
+        $this->assertNotNull($log);
+        $this->assertSame('process_killed', $log->properties['event'] ?? null);
+        $this->assertSame('Budi Siswa', $log->properties['last_borrower_name'] ?? null);
+        $this->assertSame('24001', $log->properties['last_borrower_code'] ?? null);
+        $this->assertSame('XI TJKT A', $log->properties['last_borrower_group'] ?? null);
+        $this->assertTrue((bool) ($log->properties['revived'] ?? false));
+
+        Http::assertSentCount(1);
+        Http::assertSent(function (HttpClientRequest $req) use ($deviceA): bool {
+            $data = $req->data();
+            $msg = (string) ($data['message'] ?? '');
+
+            return $req->method() === 'POST'
+                && $req->url() === 'https://gowa.smkw9.test/send/message'
+                && ($data['phone'] ?? '') === '120363099988877@g.us'
+                && str_contains($msg, '[PERINGATAN ANTI-TAMPER LAB TJKT]')
+                && str_contains($msg, $deviceA['item']->nomor_seri_atau_qr)
+                && str_contains($msg, 'Budi Siswa')
+                && str_contains($msg, 'XI TJKT A')
+                && str_contains($msg, 'WIB');
+        });
+
+        // 2. Request kedua dalam < 10 menit untuk PC sama -> tetap log, tapi WA kena cooldown (throttled)
+        $this->withToken($deviceA['token'])
+            ->postJson('/api/device/tamper-alert', [
+                'event' => 'process_killed',
+                'last_borrower_name' => 'Budi Siswa',
+                'revived' => true,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'logged' => true,
+                'wa_dispatched' => false,
+                'wa_throttled' => true,
+            ]);
+
+        Http::assertSentCount(1);
+        $this->assertSame(
+            2,
+            ActivityLog::query()
+                ->where('action', 'device_agent.tamper_detected')
+                ->where('subject_id', $deviceA['client']->id)
+                ->count()
+        );
+
+        // 3. Jika agent_tamper_wa_enabled = OFF -> tetap log, tapi TIDAK kirim WA dan tidak throttled
+        Setting::set('agent_tamper_wa_enabled', '0');
+
+        $this->withToken($deviceB['token'])
+            ->postJson('/api/device/tamper-alert', [
+                'event' => 'process_killed',
+                'revived' => true,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'logged' => true,
+                'wa_dispatched' => false,
+                'wa_throttled' => false,
+            ]);
+
+        Http::assertSentCount(1);
+        $this->assertTrue(
+            ActivityLog::query()
+                ->where('action', 'device_agent.tamper_detected')
+                ->where('subject_id', $deviceB['client']->id)
+                ->exists()
+        );
     }
 }

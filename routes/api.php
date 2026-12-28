@@ -23,6 +23,7 @@ Route::prefix('device')
             Route::get('/release/download', [DeviceAgentController::class, 'downloadRelease'])->name('api.device.release.download');
             Route::post('/sessions/sync', [DeviceAgentController::class, 'syncSessions'])->name('api.device.sessions.sync');
             Route::post('/damage-report', [DeviceAgentController::class, 'damageReport'])->name('api.device.damage-report');
+            Route::post('/tamper-alert', [DeviceAgentController::class, 'tamperAlert'])->name('api.device.tamper-alert');
         });
 
         Route::post('/verify-login', [DeviceAgentController::class, 'verifyLogin'])

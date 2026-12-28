@@ -387,7 +387,7 @@ class DeviceAgentReleaseService
         return <<<'PS1'
 # ==============================================================================
 # LATEKAJE Lab Agent - Smart Auto-Updater (AtStartup & LiveMode / SYSTEM)
-# Inventaris TJKT - SMK Walisongo Pecangaan (v1.4.3)
+# Inventaris TJKT - SMK Walisongo Pecangaan (v1.4.4)
 # ==============================================================================
 
 param(
@@ -396,22 +396,25 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$InstallDir   = "C:\Program Files\LATEKAJE-Agent"
-$DataRootDir  = "C:\ProgramData\LATEKAJE-Agent"
-$DataDir      = Join-Path $DataRootDir "data"
-$ConfigPath   = Join-Path $DataRootDir "config.json"
-$TargetExe    = Join-Path $InstallDir "LATEKAJE-Agent.exe"
-$PendingExe   = Join-Path $DataDir "pending-update.exe"
-$PendingSha   = Join-Path $DataDir "pending-update.sha256"
-$PendingTmp   = Join-Path $DataDir "pending-update.tmp"
-$ApplyFlag    = Join-Path $DataDir "apply-now.flag"
-$MainTaskName = "LATEKAJE-Lab-Agent"
+$InstallDir          = "C:\Program Files\LATEKAJE-Agent"
+$DataRootDir         = "C:\ProgramData\LATEKAJE-Agent"
+$DataDir             = Join-Path $DataRootDir "data"
+$ConfigPath          = Join-Path $DataRootDir "config.json"
+$TargetExe           = Join-Path $InstallDir "LATEKAJE-Agent.exe"
+$PendingExe          = Join-Path $DataDir "pending-update.exe"
+$PendingSha          = Join-Path $DataDir "pending-update.sha256"
+$PendingTmp          = Join-Path $DataDir "pending-update.tmp"
+$ApplyFlag           = Join-Path $DataDir "apply-now.flag"
+$UpdatingFlag        = Join-Path $DataDir "updating.flag"
+$MainTaskName        = "LATEKAJE-Lab-Agent"
+$WatchdogServiceName = "LATEKAJEWatchdog"
 
 function Remove-StagingFiles {
-    Remove-Item -Path $PendingExe -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $PendingSha -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $PendingTmp -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $ApplyFlag  -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $PendingExe   -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $PendingSha   -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $PendingTmp   -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $ApplyFlag    -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $UpdatingFlag -Force -ErrorAction SilentlyContinue
 }
 
 # Pada LiveMode (jalan tiap 2 menit), langsung keluar (<30ms) jika belum ada flag apply-now.flag
@@ -508,24 +511,64 @@ try {
         exit 0
     }
 
-    # Hentikan proses lama jika masih berjalan
-    Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 600
+    $watchdogInstalled = $false
+    try {
+        # 1. Tulis penanda updating.flag agar Watchdog tidak false-alarm
+        New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+        [System.IO.File]::WriteAllText($UpdatingFlag, (Get-Date).ToString("o"))
 
-    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -Path $PendingExe -Destination $TargetExe -Force
+        # 2. Hentikan Windows Service Watchdog agar file lock LATEKAJE-Agent.exe dilepas bersih (maks 5 detik)
+        $watchdogSvc = Get-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+        if ($null -ne $watchdogSvc) {
+            $watchdogInstalled = $true
+            if ($watchdogSvc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+                Stop-Service -Name $WatchdogServiceName -Force -ErrorAction SilentlyContinue
+                for ($i = 0; $i -lt 10; $i++) {
+                    Start-Sleep -Milliseconds 500
+                    $watchdogSvc.Refresh()
+                    if ($watchdogSvc.Status -eq [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+                        break
+                    }
+                }
+            }
+        }
 
-    Remove-StagingFiles
+        # 3. Hentikan proses GUI LATEKAJE-Agent yang tersisa, tunggu 500ms, lalu salin binary baru
+        Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
 
-    # Pada LiveMode: langsung jalankan kembali LATEKAJE-Agent versi baru (~2-3 detik)
-    if ($LiveMode) {
-        try {
-            Start-ScheduledTask -TaskName $MainTaskName -ErrorAction SilentlyContinue
-        } catch {
-            # Abaikan jika belum ada user logon aktif
+        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+        Copy-Item -Path $PendingExe -Destination $TargetExe -Force
+
+        # 4. Bersihkan staging files & updating.flag
+        Remove-StagingFiles
+
+        # 5. Nyalakan kembali Windows Service Watchdog
+        if ($watchdogInstalled) {
+            Start-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+            $watchdogInstalled = $false
+        }
+
+        # 6. Pada LiveMode: langsung jalankan kembali LATEKAJE-Agent versi baru (~2-3 detik)
+        if ($LiveMode) {
+            try {
+                Start-ScheduledTask -TaskName $MainTaskName -ErrorAction SilentlyContinue
+            } catch {
+                # Abaikan jika belum ada user logon aktif
+            }
+        }
+    } finally {
+        Remove-Item -Path $UpdatingFlag -Force -ErrorAction SilentlyContinue
+        if ($watchdogInstalled) {
+            Start-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
         }
     }
 } catch {
+    Remove-Item -Path $UpdatingFlag -Force -ErrorAction SilentlyContinue
+    $svcFallback = Get-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+    if ($null -ne $svcFallback -and $svcFallback.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) {
+        Start-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+    }
     exit 0
 }
 PS1;
@@ -561,11 +604,24 @@ $TargetCfg           = Join-Path $DataDir "config.json"
 $TaskName            = "LATEKAJE-Lab-Agent"
 $UpdaterTaskName     = "LATEKAJE-Lab-Agent-Updater"
 $LiveUpdaterTaskName = "LATEKAJE-Lab-Agent-LiveUpdater"
+$WatchdogServiceName = "LATEKAJEWatchdog"
 
-Write-Host "=== Memasang / Memperbarui LATEKAJE Lab Agent ===" -ForegroundColor Cyan
+Write-Host "=== Memasang / Memperbarui LATEKAJE Lab Agent (v1.4.4) ===" -ForegroundColor Cyan
 
-# 2. Hentikan proses lama jika sedang berjalan
+# 2. Hentikan Windows Service Watchdog & proses lama jika sedang berjalan (lepas file lock .exe)
+$existingWatchdog = Get-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+if ($null -ne $existingWatchdog -and $existingWatchdog.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+    Stop-Service -Name $WatchdogServiceName -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 10; $i++) {
+        Start-Sleep -Milliseconds 500
+        $existingWatchdog.Refresh()
+        if ($existingWatchdog.Status -eq [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+            break
+        }
+    }
+}
 Get-Process -Name "LATEKAJE-Agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
 
 # 3. Siapkan folder tujuan & subfolder data SQLite
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -652,6 +708,18 @@ if (Test-Path $TargetExe) {
     Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name $TaskName -Value "`"$TargetExe`""
     Write-Host "[OK] Registry Startup cepat HKLM\...\Run '$TaskName' terdaftar." -ForegroundColor Green
 
+    # 7c. Daftarkan / perbarui Windows Service Watchdog Anti-Tamper (NT AUTHORITY\SYSTEM)
+    $watchdogSvc = Get-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+    if ($null -ne $watchdogSvc) {
+        & sc.exe config $WatchdogServiceName binPath= "\`"$TargetExe\`" --watchdog" start= auto DisplayName= "LATEKAJE Lab Agent Watchdog" | Out-Null
+    } else {
+        & sc.exe create $WatchdogServiceName binPath= "\`"$TargetExe\`" --watchdog" start= auto DisplayName= "LATEKAJE Lab Agent Watchdog" | Out-Null
+    }
+    & sc.exe description $WatchdogServiceName "Pengawas anti-tamper & pemulihan otomatis LATEKAJE Lab Agent - Inventaris TJKT" | Out-Null
+    & sc.exe failure $WatchdogServiceName reset= 86400 actions= restart/5000/restart/5000/restart/10000 | Out-Null
+    Start-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
+    Write-Host "[OK] Windows Service '$WatchdogServiceName' terdaftar & aktif (NT AUTHORITY\SYSTEM — Anti-Tamper Watchdog)." -ForegroundColor Green
+
     # 8. Jalankan agent sekarang melalui Task Scheduler agar konteks hak akses konsisten
     try {
         Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
@@ -724,10 +792,12 @@ PS1;
             '3. Klik YES saat muncul jendela izin Administrator (UAC), tunggu hingga muncul pesan Selesai.',
             '4. Setelah selesai, hapus folder sementara & file ZIP agar token tidak tertinggal.',
             '',
-            'Auto-Update Otomatis (Smart Live v1.4.3+):',
-            '- Mulai v1.4.3, PC akan mengunduh versi terbaru secara otomatis di latar belakang,',
-            '  memverifikasi SHA-256 langsung ke server, dan memasangnya otomatis saat idle / layar check-in',
-            '  (tanpa menunggu restart Windows) maupun setelah pengguna menekan Selesai Pakai.',
+            'Auto-Update & Anti-Tamper Watchdog (v1.4.4+):',
+            '- Mulai v1.4.4, PC dilengkapi Windows Service LATEKAJEWatchdog (NT AUTHORITY\SYSTEM)',
+            '  yang otomatis menghidupkan ulang Agent dalam <= 5 detik jika dimatikan paksa dan',
+            '  mengirim peringatan anti-tamper ke server/WhatsApp.',
+            '- Auto-update berjalan otomatis secara live saat idle / layar check-in maupun setelah',
+            '  pengguna menekan Selesai Pakai tanpa menunggu restart Windows.',
             '',
         ]);
 
@@ -807,8 +877,8 @@ PS1;
             '1. Ekstrak seluruh isi file ZIP ini ke folder sementara.',
             '2. Double-click file PASANG-LATEKAJE.bat.',
             '3. Klik YES pada jendela UAC dan tunggu hingga muncul pesan Selesai.',
-            '4. Setelah terpasang v1.4.3+, update berikutnya akan berjalan otomatis secara live saat idle',
-            '   atau setelah Selesai Pakai tanpa perlu menunggu restart Windows.',
+            '4. Setelah terpasang v1.4.4+, Windows Service LATEKAJEWatchdog (SYSTEM) otomatis aktif',
+            '   untuk perlindungan anti-tamper, dan update berikutnya berjalan live otomatis tanpa restart.',
             '',
         ]);
 

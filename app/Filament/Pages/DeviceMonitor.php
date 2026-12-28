@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Models\ActivityLog;
 use App\Models\AssetItem;
 use App\Models\DeviceClient;
 use App\Models\DeviceUsageSession;
@@ -159,6 +160,10 @@ class DeviceMonitor extends Page
     public int $settingRetentionDays = 180;
 
     public string $settingTechnicianPin = '';
+
+    public bool $settingTamperWaEnabled = true;
+
+    public string $settingTamperWaTarget = '';
 
     public static function getNavigationGroup(): string|\UnitEnum|null
     {
@@ -993,6 +998,8 @@ class DeviceMonitor extends Page
             'settingSyncIntervalSec' => ['required', 'integer', 'min:60', 'max:1800'],
             'settingRetentionDays' => ['required', 'integer', 'min:30', 'max:730'],
             'settingTechnicianPin' => ['nullable', 'string', 'min:4', 'max:32'],
+            'settingTamperWaEnabled' => ['boolean'],
+            'settingTamperWaTarget' => ['nullable', 'string', 'max:120'],
         ]);
 
         Setting::set('agent_default_level', (string) $this->settingDefaultLevel);
@@ -1001,6 +1008,8 @@ class DeviceMonitor extends Page
         Setting::set('agent_popup_required', $this->settingPopupRequired ? '1' : '0');
         Setting::set('agent_sync_interval_sec', (string) $this->settingSyncIntervalSec);
         Setting::set('agent_retention_days', (string) $this->settingRetentionDays);
+        Setting::set('agent_tamper_wa_enabled', $this->settingTamperWaEnabled ? '1' : '0');
+        Setting::set('agent_tamper_wa_target', trim($this->settingTamperWaTarget));
 
         $pinUpdated = false;
         $cleanPin = trim($this->settingTechnicianPin);
@@ -1021,6 +1030,8 @@ class DeviceMonitor extends Page
                 'agent_popup_required' => $this->settingPopupRequired,
                 'agent_sync_interval_sec' => $this->settingSyncIntervalSec,
                 'agent_retention_days' => $this->settingRetentionDays,
+                'agent_tamper_wa_enabled' => $this->settingTamperWaEnabled,
+                'agent_tamper_wa_target' => trim($this->settingTamperWaTarget) !== '' ? trim($this->settingTamperWaTarget) : null,
                 'technician_pin_updated' => $pinUpdated,
             ],
         );
@@ -1047,6 +1058,8 @@ class DeviceMonitor extends Page
         $this->settingSyncIntervalSec = max(60, min(1800, (int) Setting::get('agent_sync_interval_sec', 180)));
         $this->settingRetentionDays = max(30, min(730, (int) Setting::get('agent_retention_days', 180)));
         $this->settingTechnicianPin = '';
+        $this->settingTamperWaEnabled = Setting::boolean('agent_tamper_wa_enabled', true);
+        $this->settingTamperWaTarget = trim((string) Setting::get('agent_tamper_wa_target', ''));
     }
 
     private function buildSessionsQuery(): Builder
@@ -1176,6 +1189,40 @@ class DeviceMonitor extends Page
             $devices = $deviceQuery->get();
         }
 
+        // Tab 1: Kejadian anti-tamper 24 jam terakhir (1 terbaru per perangkat)
+        $recentTampers = [];
+        if ($this->activeTab === self::TAB_DEVICES && $devices->isNotEmpty()) {
+            $deviceIds = $devices->pluck('id')->map(fn ($id): int => (int) $id)->all();
+            $tamperLogs = ActivityLog::query()
+                ->where('action', 'device_agent.tamper_detected')
+                ->whereIn('subject_id', $deviceIds)
+                ->where('created_at', '>=', now()->subHours(24))
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get(['subject_id', 'properties', 'created_at']);
+
+            foreach ($tamperLogs as $log) {
+                $cid = (int) $log->subject_id;
+                if (isset($recentTampers[$cid])) {
+                    continue;
+                }
+                $props = is_array($log->properties) ? $log->properties : [];
+                $timeCarbon = $log->created_at ?? now();
+                $detectedRaw = $props['detected_at'] ?? null;
+                if (is_string($detectedRaw) && trim($detectedRaw) !== '') {
+                    try {
+                        $timeCarbon = Carbon::parse($detectedRaw);
+                    } catch (\Throwable) {
+                    }
+                }
+                $borrower = trim((string) ($props['last_borrower_name'] ?? ''));
+                $recentTampers[$cid] = [
+                    'time' => $timeCarbon->copy()->setTimezone('Asia/Jakarta')->format('H:i'),
+                    'borrower' => $borrower !== '' ? $borrower : 'Layar Kunci',
+                ];
+            }
+        }
+
         // Tab 1: Server-side search options when register modal is open
         $registerUnitOptions = [];
         if ($this->showRegisterModal) {
@@ -1257,6 +1304,7 @@ class DeviceMonitor extends Page
             'standbyClientIds' => $standbyClientIds,
             'onlineClientIds' => $onlineClientIds,
             'devices' => $devices,
+            'recentTampers' => $recentTampers,
             'registerUnitOptions' => $registerUnitOptions,
             'sessions' => $sessions,
             'allDeviceOptions' => $allDeviceOptions,

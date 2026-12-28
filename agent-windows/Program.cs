@@ -1,4 +1,5 @@
 using System;
+using System.ServiceProcess;
 using System.Threading;
 using System.Windows.Forms;
 using LatekajeAgent.Services;
@@ -10,8 +11,15 @@ namespace LatekajeAgent
         private const string SingleInstanceMutexName = @"Global\LATEKAJE-Lab-Agent-SingleInstance";
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            // Mode Windows Service Watchdog (NT AUTHORITY\SYSTEM) — JANGAN ambil mutex GUI
+            if (args != null && Array.Exists(args, a => string.Equals(a, "--watchdog", StringComparison.OrdinalIgnoreCase)))
+            {
+                ServiceBase.Run(new WatchdogService());
+                return;
+            }
+
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

@@ -13,7 +13,7 @@ namespace LatekajeAgent.Services
 {
     public sealed class ApiClient : IDisposable
     {
-        public const string AgentVersion = "1.4.3";
+        public const string AgentVersion = "1.4.4";
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {

@@ -79,6 +79,9 @@ namespace LatekajeAgent
             _db = db;
             _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 
+            // Bersihkan penanda graceful-exit dari sesi sebelumnya agar Watchdog kembali aktif memantau
+            WatchdogStateFiles.ClearGracefulExitFlag();
+
             _device = _db.GetDeviceInfo(_config);
             _policy = _db.GetPolicy();
 
@@ -468,6 +471,7 @@ namespace LatekajeAgent
             _activeSession = session;
 
             _db.UpsertSession(session);
+            WatchdogStateFiles.WriteLastSession(session.BorrowerName, session.BorrowerCode, session.BorrowerGroup);
             RefreshTrayUi();
 
             _notifyIcon.ShowBalloonTip(
@@ -522,6 +526,7 @@ namespace LatekajeAgent
             _activeSession = session;
 
             _db.UpsertSession(session);
+            WatchdogStateFiles.WriteLastSession(session.BorrowerName, session.BorrowerCode, session.BorrowerGroup);
             RefreshTrayUi();
 
             _notifyIcon.ShowBalloonTip(
@@ -590,6 +595,8 @@ namespace LatekajeAgent
             _activeSession = null;
             _activeStartedAt = null;
             _isUnlockSession = false;
+
+            WatchdogStateFiles.ClearLastSession();
 
             if ((string.Equals(endReason, "normal", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(endReason, "unlock_expired", StringComparison.OrdinalIgnoreCase)) &&
@@ -802,6 +809,9 @@ namespace LatekajeAgent
                 return;
             }
             _isShuttingDown = true;
+
+            // Tulis penanda graceful-exit sebelum shutdown/logoff agar Watchdog tidak false-alarm
+            WatchdogStateFiles.WriteGracefulExitFlag();
 
             try
             {
