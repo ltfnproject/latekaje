@@ -45,6 +45,7 @@ namespace LatekajeAgent.Forms
         private readonly Button _btnWifi;
         private readonly Button _btnCheckStatus;
         private readonly Button _btnShutdown;
+        private readonly Label _lblVersionBadge;
 
         private readonly Panel _cardPanel;
         private readonly PictureBox _picLogo;
@@ -189,6 +190,27 @@ namespace LatekajeAgent.Forms
             _topToolsPanel.Controls.Add(_btnWifi);
             _topToolsPanel.Controls.Add(_btnCheckStatus);
             _topToolsPanel.Controls.Add(_btnShutdown);
+
+            // Badge versi di pojok kanan-bawah (mode fullscreen)
+            _lblVersionBadge = new Label
+            {
+                Text = $"LATEKAJE Lab Agent v{ApiClient.AgentVersion}",
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.FromArgb(203, 213, 225),
+                Padding = new Padding(10, 4, 10, 4),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Visible = false,
+            };
+            _lblVersionBadge.Paint += (_, e) =>
+            {
+                ControlPaint.DrawBorder(
+                    e.Graphics,
+                    _lblVersionBadge.ClientRectangle,
+                    Color.FromArgb(71, 85, 105),
+                    ButtonBorderStyle.Solid);
+            };
 
             // Kartu utama di tengah layar
             _cardPanel = new Panel
@@ -563,6 +585,7 @@ namespace LatekajeAgent.Forms
 
             Controls.Add(_clockPanel);
             Controls.Add(_topToolsPanel);
+            Controls.Add(_lblVersionBadge);
             Controls.Add(_cardPanel);
 
             // Timer jam WIB real-time (1 detik)
@@ -867,6 +890,7 @@ namespace LatekajeAgent.Forms
                 _cardPanel.BorderStyle = BorderStyle.FixedSingle;
                 _topToolsPanel.Visible = true;
                 _clockPanel.Visible = true;
+                _lblVersionBadge.Visible = true;
                 WindowState = FormWindowState.Maximized;
                 CenterCard();
                 Invalidate();
@@ -884,6 +908,7 @@ namespace LatekajeAgent.Forms
                 _cardPanel.BorderStyle = BorderStyle.None;
                 _topToolsPanel.Visible = false;
                 _clockPanel.Visible = false;
+                _lblVersionBadge.Visible = false;
                 ClientSize = new Size(CardWidth, cardHeight);
                 _cardPanel.Location = new Point(0, 0);
                 CenterToScreen();
@@ -903,8 +928,14 @@ namespace LatekajeAgent.Forms
             _cardPanel.Location = new Point(left, top);
             _clockPanel.Location = new Point(24, 18);
             _topToolsPanel.Location = new Point(Math.Max(16, ClientSize.Width - _topToolsPanel.Width - 22), 20);
+            int badgeW = Math.Max(_lblVersionBadge.Width, _lblVersionBadge.PreferredWidth);
+            int badgeH = Math.Max(_lblVersionBadge.Height, _lblVersionBadge.PreferredHeight);
+            _lblVersionBadge.Location = new Point(
+                Math.Max(16, ClientSize.Width - badgeW - 20),
+                Math.Max(16, ClientSize.Height - badgeH - 16));
             _clockPanel.BringToFront();
             _topToolsPanel.BringToFront();
+            _lblVersionBadge.BringToFront();
         }
 
         private void LookupExactIdentifier(string rawInput)
