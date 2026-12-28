@@ -704,7 +704,7 @@ if (Test-Path $TargetExe) {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Description "LATEKAJE Lab Agent - Inventaris TJKT SMK Walisongo Pecangaan" -Force | Out-Null
     Write-Host "[OK] Windows Task Scheduler '$TaskName' terdaftar (At Log On)." -ForegroundColor Green
 
-    # 7b. Daftarkan juga Registry Startup cepat (HKLM\...\Run) — Single Instance Mutex menjamin tidak ada proses ganda
+    # 7b. Daftarkan juga Registry Startup cepat (HKLM\...\Run) - Single Instance Mutex menjamin tidak ada proses ganda
     Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name $TaskName -Value "`"$TargetExe`""
     Write-Host "[OK] Registry Startup cepat HKLM\...\Run '$TaskName' terdaftar." -ForegroundColor Green
 
@@ -718,7 +718,7 @@ if (Test-Path $TargetExe) {
     & sc.exe description $WatchdogServiceName "Pengawas anti-tamper & pemulihan otomatis LATEKAJE Lab Agent - Inventaris TJKT" | Out-Null
     & sc.exe failure $WatchdogServiceName reset= 86400 actions= restart/5000/restart/5000/restart/10000 | Out-Null
     Start-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
-    Write-Host "[OK] Windows Service '$WatchdogServiceName' terdaftar & aktif (NT AUTHORITY\SYSTEM — Anti-Tamper Watchdog)." -ForegroundColor Green
+    Write-Host "[OK] Windows Service '$WatchdogServiceName' terdaftar & aktif (NT AUTHORITY\SYSTEM - Anti-Tamper Watchdog)." -ForegroundColor Green
 
     # 8. Jalankan agent sekarang melalui Task Scheduler agar konteks hak akses konsisten
     try {
@@ -867,7 +867,7 @@ PS1;
             "Versi Rilis : v{$release['version']}",
             "SHA-256     : {$release['sha256']}",
             '',
-            'Isi Paket Update (TANPA config.json — token PC lama aman tidak tertimpa):',
+            'Isi Paket Update (TANPA config.json - token PC lama aman tidak tertimpa):',
             '- LATEKAJE-Agent.exe  : Aplikasi agent versi terbaru',
             '- PASANG-LATEKAJE.bat : Installer/updater 1x double-click (otomatis UAC)',
             '- install-agent.ps1   : Script update & pendaftaran task Auto-Updater',

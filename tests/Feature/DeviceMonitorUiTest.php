@@ -1076,5 +1076,13 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertStringContainsString('sc.exe create', $installScript);
         $this->assertStringContainsString('sc.exe config', $installScript);
         $this->assertStringContainsString('sc.exe failure', $installScript);
+
+        $batchLauncher = DeviceAgentReleaseService::generateBatchLauncher();
+
+        // Pastikan seluruh script yang dikirim ke Windows 10/11 100% pure ASCII
+        // agar kebal bug encoding UTF-8 tanpa BOM vs CP1252 di PowerShell 5.1.
+        $this->assertSame(0, preg_match('/[^\x09\x0A\x0D\x20-\x7E]/', $installScript));
+        $this->assertSame(0, preg_match('/[^\x09\x0A\x0D\x20-\x7E]/', $applyScript));
+        $this->assertSame(0, preg_match('/[^\x09\x0A\x0D\x20-\x7E]/', $batchLauncher));
     }
 }
