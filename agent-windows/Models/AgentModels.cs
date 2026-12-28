@@ -38,6 +38,110 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("location")]
         public string Location { get; set; } = "Lab TJKT";
+
+        [JsonPropertyName("location_id")]
+        public long? LocationId { get; set; }
+    }
+
+    public sealed class AgentScreenLockPolicy
+    {
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+
+        [JsonPropertyName("message")]
+        public string? Message { get; set; }
+
+        [JsonPropertyName("locked_by")]
+        public string? LockedBy { get; set; }
+
+        [JsonPropertyName("until")]
+        public string? Until { get; set; }
+
+        public bool IsCurrentlyActive()
+        {
+            return Active
+                && !string.IsNullOrWhiteSpace(Until)
+                && DateTimeOffset.TryParse(Until, out DateTimeOffset until)
+                && until > DateTimeOffset.UtcNow;
+        }
+    }
+
+    public sealed class RealtimeConfig
+    {
+        [JsonPropertyName("enabled")]
+        public bool Enabled { get; set; }
+
+        [JsonPropertyName("app_key")]
+        public string AppKey { get; set; } = string.Empty;
+
+        [JsonPropertyName("host")]
+        public string Host { get; set; } = string.Empty;
+
+        [JsonPropertyName("port")]
+        public int Port { get; set; } = 443;
+
+        [JsonPropertyName("scheme")]
+        public string Scheme { get; set; } = "https";
+
+        [JsonPropertyName("auth_path")]
+        public string AuthPath { get; set; } = "/api/device/broadcasting/auth";
+
+        [JsonPropertyName("channels")]
+        public List<string> Channels { get; set; } = new List<string>();
+
+        public bool IsValid()
+        {
+            return Enabled
+                && !string.IsNullOrWhiteSpace(AppKey)
+                && !string.IsNullOrWhiteSpace(Host)
+                && Channels != null
+                && Channels.Count > 0;
+        }
+
+        public string GetFingerprint()
+        {
+            string ch = Channels != null ? string.Join(",", Channels) : string.Empty;
+            return $"{Enabled}|{AppKey}|{Host}|{Port}|{Scheme}|{AuthPath}|{ch}";
+        }
+    }
+
+    public sealed class BroadcastAuthRequest
+    {
+        [JsonPropertyName("socket_id")]
+        public string SocketId { get; set; } = string.Empty;
+
+        [JsonPropertyName("channel_name")]
+        public string ChannelName { get; set; } = string.Empty;
+    }
+
+    public sealed class BroadcastAuthResponse
+    {
+        [JsonPropertyName("auth")]
+        public string Auth { get; set; } = string.Empty;
+    }
+
+    public sealed class DeviceCommandPayload
+    {
+        [JsonPropertyName("scope")]
+        public string? Scope { get; set; }
+
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("screen_lock")]
+        public AgentScreenLockPolicy? ScreenLock { get; set; }
+
+        [JsonPropertyName("force_logout_at")]
+        public string? ForceLogoutAt { get; set; }
+
+        [JsonPropertyName("unlock")]
+        public AgentUnlockPolicy? Unlock { get; set; }
+
+        [JsonPropertyName("policy_hash")]
+        public string? PolicyHash { get; set; }
+
+        [JsonPropertyName("server_time")]
+        public string? ServerTime { get; set; }
     }
 
     public sealed class AgentUnlockPolicy
@@ -98,6 +202,12 @@ namespace LatekajeAgent.Models
         [JsonPropertyName("unlock")]
         public AgentUnlockPolicy? Unlock { get; set; }
 
+        [JsonPropertyName("screen_lock")]
+        public AgentScreenLockPolicy? ScreenLock { get; set; }
+
+        [JsonPropertyName("force_logout_at")]
+        public string? ForceLogoutAt { get; set; }
+
         public bool IsPasswordMode()
         {
             return string.Equals(AuthMode, "password", StringComparison.OrdinalIgnoreCase);
@@ -126,6 +236,12 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("unlock")]
         public AgentUnlockPolicy? Unlock { get; set; }
+
+        [JsonPropertyName("screen_lock")]
+        public AgentScreenLockPolicy? ScreenLock { get; set; }
+
+        [JsonPropertyName("force_logout_at")]
+        public string? ForceLogoutAt { get; set; }
 
         [JsonPropertyName("release_version")]
         public string? ReleaseVersion { get; set; }
@@ -188,6 +304,9 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("release")]
         public ReleaseInfo? Release { get; set; }
+
+        [JsonPropertyName("realtime")]
+        public RealtimeConfig? Realtime { get; set; }
 
         [JsonPropertyName("directory_version")]
         public string? DirectoryVersion { get; set; }

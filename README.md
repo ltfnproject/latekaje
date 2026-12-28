@@ -208,6 +208,20 @@ Ringkasan deploy pertama:
 3. Siapkan folder writable (`storage/` & `bootstrap/cache/`), jalankan `docker compose up -d`, atur kepemilikan `application:application` (tanpa `chmod 777`), jalankan `composer install --no-dev --optimize-autoloader`, `key:generate`, `migrate --force --seed`, opsional `TjktCatalogSeeder`, `storage:link`, & `optimize`.
 4. Arahkan Proxy Host + SSL Let's Encrypt di Nginx Proxy Manager (`core-proxy-npm`) ke `http://smk-latekaje-web:80`.
 
+### Realtime WebSocket (Laravel Reverb & Nginx Proxy Manager)
+
+Untuk perintah remote instan ke `LATEKAJE-Agent` (Kunci Layar Sementara, Logout Paksa, & Mode Khusus `< 0,5 detik`) serta pembaruan langsung Monitor Perangkat, aktifkan container **`smk-latekaje-reverb`** (`port 8080` di jaringan internal `app-network`) lalu tambahkan **Custom Location `/app`** pada Proxy Host `inv.tjkt.smkw9jepara.sch.id` di Nginx Proxy Manager menuju `http://smk-latekaje-reverb:8080` dengan konfigurasi *Advanced* berikut:
+
+```nginx
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "Upgrade";
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_read_timeout 3600s;
+```
+
 Ikuti langkah terperinci & checklist verifikasi pada [`deploy/docker-eskasongo/README-DEPLOY.md`](deploy/docker-eskasongo/README-DEPLOY.md).
 
 ---

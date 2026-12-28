@@ -33,6 +33,7 @@ namespace LatekajeAgent.Services
         public string? LastHardwareAlert { get; private set; }
 
         public event Action<DeviceInfo, AgentPolicy>? PolicyAndDeviceUpdated;
+        public event Action<RealtimeConfig?>? RealtimeConfigUpdated;
         public event Action? DirectoryUpdated;
         public event Action<bool, string?>? StatusChanged;
 
@@ -79,6 +80,9 @@ namespace LatekajeAgent.Services
                 {
                     PolicyAndDeviceUpdated?.Invoke(bootstrap.Device, policy);
                 }
+
+                // Konfigurasi / restart / stop RealtimeClient (Laravel Reverb) sesuai bootstrap terbaru
+                RealtimeConfigUpdated?.Invoke(bootstrap.Realtime);
 
                 // Trigger auto-update check di background (tidak menghambat sync sesi)
                 if (bootstrap.Release != null)
@@ -238,12 +242,17 @@ namespace LatekajeAgent.Services
                     || !string.Equals(current.Unlock?.Until ?? string.Empty, poll.Unlock?.Until ?? string.Empty, StringComparison.Ordinal)
                     || !string.Equals(current.Unlock?.Mode ?? string.Empty, poll.Unlock?.Mode ?? string.Empty, StringComparison.Ordinal)
                     || !string.Equals(current.Unlock?.BorrowerName ?? string.Empty, poll.Unlock?.BorrowerName ?? string.Empty, StringComparison.Ordinal);
+                bool screenLockChanged = (current.ScreenLock?.IsCurrentlyActive() ?? false) != (poll.ScreenLock?.IsCurrentlyActive() ?? false)
+                    || !string.Equals(current.ScreenLock?.Until ?? string.Empty, poll.ScreenLock?.Until ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(current.ScreenLock?.Message ?? string.Empty, poll.ScreenLock?.Message ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(current.ScreenLock?.LockedBy ?? string.Empty, poll.ScreenLock?.LockedBy ?? string.Empty, StringComparison.Ordinal);
+                bool forceLogoutChanged = !string.Equals(current.ForceLogoutAt ?? string.Empty, poll.ForceLogoutAt ?? string.Empty, StringComparison.Ordinal);
                 bool otherChanged = current.TrackingLevel != Math.Clamp(poll.TrackingLevel, 0, 3)
                     || current.RequireDdmm != poll.RequireDdmm
                     || current.PopupRequired != poll.PopupRequired
                     || current.SyncIntervalSec != Math.Max(30, poll.SyncIntervalSec);
 
-                if (hashChanged || authModeChanged || unlockChanged || otherChanged)
+                if (hashChanged || authModeChanged || unlockChanged || screenLockChanged || forceLogoutChanged || otherChanged)
                 {
                     current.PolicyHash = poll.PolicyHash;
                     current.AuthMode = nextAuthMode;
@@ -252,6 +261,8 @@ namespace LatekajeAgent.Services
                     current.PopupRequired = poll.PopupRequired;
                     current.SyncIntervalSec = Math.Max(30, poll.SyncIntervalSec);
                     current.Unlock = poll.Unlock;
+                    current.ScreenLock = poll.ScreenLock;
+                    current.ForceLogoutAt = poll.ForceLogoutAt;
 
                     _db.SavePolicy(current);
                     PolicyAndDeviceUpdated?.Invoke(_cachedDevice, current);

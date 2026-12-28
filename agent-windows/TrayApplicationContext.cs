@@ -23,6 +23,7 @@ namespace LatekajeAgent
         private readonly ActivityTracker _activityTracker;
         private readonly AutoUpdateService _autoUpdater;
         private readonly SyncManager _syncManager;
+        private readonly RealtimeClient _realtimeClient;
 
         private readonly NotifyIcon _notifyIcon;
         private readonly ContextMenuStrip _menu;
@@ -49,6 +50,8 @@ namespace LatekajeAgent
         private SessionRecord? _activeSession;
         private DateTimeOffset? _activeStartedAt;
         private CheckInForm? _openCheckInForm;
+        private ScreenLockForm? _openScreenLockForm;
+        private string? _bypassedLockUntil;
         private bool _isUnlockSession;
         private bool _isShuttingDown;
         private int _pollInProgress;
@@ -84,17 +87,22 @@ namespace LatekajeAgent
 
             _device = _db.GetDeviceInfo(_config);
             _policy = _db.GetPolicy();
+            _bypassedLockUntil = _db.GetMeta("bypassed_lock_until");
 
             _api = new ApiClient(_config);
             _telemetry = new TelemetryCollector();
             _activityTracker = new ActivityTracker();
             _autoUpdater = new AutoUpdateService(_api, _db.DataDirectory);
             _syncManager = new SyncManager(_config, _db, _api, _telemetry, _autoUpdater);
+            _realtimeClient = new RealtimeClient(_api);
 
             _autoUpdater.UpdateStaged += OnUpdateStaged;
             _syncManager.PolicyAndDeviceUpdated += OnPolicyAndDeviceUpdated;
+            _syncManager.RealtimeConfigUpdated += OnRealtimeConfigUpdated;
             _syncManager.DirectoryUpdated += OnDirectoryUpdated;
             _syncManager.StatusChanged += OnSyncStatusChanged;
+            _realtimeClient.ConnectionStateChanged += OnRealtimeConnectionChanged;
+            _realtimeClient.CommandReceived += OnRealtimeCommandReceived;
 
             // Context menu tray
             _menu = new ContextMenuStrip();
@@ -235,7 +243,15 @@ namespace LatekajeAgent
             // Fast-Track UI Launch: tampilkan layar Check-in DULU sebelum background sync & operasi WMI berat
             if (_policy.Unlock?.IsCurrentlyActive() == true)
             {
-                _uiContext.Post(_ => StartUnlockSession(_policy.Unlock!), null);
+                _uiContext.Post(_ =>
+                {
+                    StartUnlockSession(_policy.Unlock!);
+                    ApplyScreenLockPolicy();
+                }, null);
+            }
+            else if (_policy.ScreenLock?.IsCurrentlyActive() == true && !IsLockBypassed(_policy.ScreenLock))
+            {
+                _uiContext.Post(_ => ApplyScreenLockPolicy(), null);
             }
             else
             {
@@ -247,6 +263,90 @@ namespace LatekajeAgent
                 await Task.Delay(350).ConfigureAwait(false);
                 await _syncManager.SyncNowAsync().ConfigureAwait(false);
             });
+        }
+
+        private void OnRealtimeConfigUpdated(RealtimeConfig? realtimeConfig)
+        {
+            if (_isShuttingDown)
+            {
+                return;
+            }
+
+            _realtimeClient.ConfigureAndStart(realtimeConfig);
+        }
+
+        private void OnRealtimeConnectionChanged(bool isConnected)
+        {
+            _uiContext.Post(_ =>
+            {
+                if (_isShuttingDown)
+                {
+                    return;
+                }
+
+                // Adaptif fallback polling: 30 detik saat WebSocket Reverb tersambung, 10 detik saat putus
+                int targetInterval = isConnected ? 30_000 : 10_000;
+                if (_policyPollTimer.Interval != targetInterval)
+                {
+                    _policyPollTimer.Interval = targetInterval;
+                }
+
+                RefreshTrayUi();
+            }, null);
+        }
+
+        private void OnRealtimeCommandReceived(DeviceCommandPayload cmd)
+        {
+            _uiContext.Post(_ =>
+            {
+                if (_isShuttingDown || cmd == null || string.IsNullOrWhiteSpace(cmd.Action))
+                {
+                    return;
+                }
+
+                string action = cmd.Action.Trim().ToLowerInvariant();
+                switch (action)
+                {
+                    case "screen_lock":
+                    case "screen_unlock":
+                        _policy.ScreenLock = cmd.ScreenLock;
+                        _db.SavePolicy(_policy);
+                        ApplyScreenLockPolicy();
+                        RefreshTrayUi();
+                        break;
+
+                    case "unlock_updated":
+                    case "unlock_cleared":
+                        _policy.Unlock = cmd.Unlock;
+                        _db.SavePolicy(_policy);
+                        ApplyUnlockTransition();
+                        ApplyScreenLockPolicy();
+                        RefreshTrayUi();
+                        break;
+
+                    case "force_logout":
+                        _policy.ForceLogoutAt = cmd.ForceLogoutAt;
+                        _policy.Unlock = cmd.Unlock;
+                        _db.SavePolicy(_policy);
+                        ApplyForceLogoutPolicy();
+                        ApplyScreenLockPolicy();
+                        RefreshTrayUi();
+                        break;
+
+                    case "policy_updated":
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await _syncManager.PollPolicyLightweightAsync(isIdle: _activeSession == null).ConfigureAwait(false);
+                            }
+                            catch
+                            {
+                            }
+                        });
+                        break;
+                }
+            }, null);
         }
 
         private void OnPolicyAndDeviceUpdated(DeviceInfo device, AgentPolicy policy)
@@ -263,30 +363,9 @@ namespace LatekajeAgent
                     _syncTimer.Interval = newIntervalMs;
                 }
 
-                bool closedForUnlock = false;
-                bool unlockActive = _policy.Unlock?.IsCurrentlyActive() == true;
-                if (unlockActive)
-                {
-                    if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
-                    {
-                        _openCheckInForm.CloseForUnlock();
-                        closedForUnlock = true;
-                    }
-
-                    if (_activeSession == null)
-                    {
-                        StartUnlockSession(_policy.Unlock!);
-                    }
-                }
-                else if (_isUnlockSession)
-                {
-                    EndActiveSession("normal", triggerSyncAsync: true);
-                    _isUnlockSession = false;
-                    if (_policy.PopupRequired && !_isShuttingDown)
-                    {
-                        ShowCheckInPopup();
-                    }
-                }
+                ApplyForceLogoutPolicy();
+                bool closedForUnlock = ApplyUnlockTransition();
+                ApplyScreenLockPolicy();
 
                 RefreshTrayUi();
                 if (!closedForUnlock && _openCheckInForm != null && !_openCheckInForm.IsDisposed)
@@ -294,6 +373,167 @@ namespace LatekajeAgent
                     _openCheckInForm.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: false);
                 }
             }, null);
+        }
+
+        private bool IsScreenLockOpen()
+        {
+            return _openScreenLockForm != null && !_openScreenLockForm.IsDisposed;
+        }
+
+        private bool IsLockBypassed(AgentScreenLockPolicy? lockPolicy)
+        {
+            return lockPolicy != null
+                && !string.IsNullOrWhiteSpace(lockPolicy.Until)
+                && !string.IsNullOrWhiteSpace(_bypassedLockUntil)
+                && string.Equals(_bypassedLockUntil, lockPolicy.Until, StringComparison.Ordinal);
+        }
+
+        private bool ApplyUnlockTransition()
+        {
+            bool closedForUnlock = false;
+            bool unlockActive = _policy.Unlock?.IsCurrentlyActive() == true;
+
+            if (unlockActive)
+            {
+                if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                {
+                    _openCheckInForm.CloseForUnlock();
+                    closedForUnlock = true;
+                }
+
+                if (_activeSession == null)
+                {
+                    StartUnlockSession(_policy.Unlock!);
+                }
+            }
+            else if (_isUnlockSession)
+            {
+                EndActiveSession("normal", triggerSyncAsync: true);
+                _isUnlockSession = false;
+                if (_policy.PopupRequired &&
+                    !_isShuttingDown &&
+                    !IsScreenLockOpen() &&
+                    !(_policy.ScreenLock?.IsCurrentlyActive() == true && !IsLockBypassed(_policy.ScreenLock)))
+                {
+                    ShowCheckInPopup();
+                }
+            }
+
+            return closedForUnlock;
+        }
+
+        private void ApplyScreenLockPolicy()
+        {
+            AgentScreenLockPolicy? lockPolicy = _policy.ScreenLock;
+            bool lockActive = lockPolicy?.IsCurrentlyActive() == true;
+            bool bypassed = IsLockBypassed(lockPolicy);
+
+            if (lockActive && !bypassed && lockPolicy != null)
+            {
+                if (_openScreenLockForm == null || _openScreenLockForm.IsDisposed)
+                {
+                    var lockForm = new ScreenLockForm(_db, _device, _policy, lockPolicy, _activeSession);
+                    lockForm.FormClosed += (_, _) =>
+                    {
+                        bool wasBypassed = lockForm.BypassedByTechnician;
+                        string? bypassedUntil = lockForm.BypassedUntil;
+
+                        if (ReferenceEquals(_openScreenLockForm, lockForm))
+                        {
+                            _openScreenLockForm = null;
+                        }
+
+                        if (wasBypassed && !string.IsNullOrWhiteSpace(bypassedUntil))
+                        {
+                            _bypassedLockUntil = bypassedUntil;
+                            _db.SetMeta("bypassed_lock_until", bypassedUntil);
+                        }
+
+                        if (!_isShuttingDown &&
+                            _activeSession == null &&
+                            _policy.PopupRequired &&
+                            !(_policy.Unlock?.IsCurrentlyActive() == true))
+                        {
+                            if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                            {
+                                _openCheckInForm.Activate();
+                                _openCheckInForm.BringToFront();
+                            }
+                            else
+                            {
+                                ShowCheckInPopup();
+                            }
+                        }
+
+                        if (!_isShuttingDown && _activeSession == null && _autoUpdater.HasPendingUpdate())
+                        {
+                            _autoUpdater.RequestLiveApplyNow();
+                        }
+
+                        RefreshTrayUi();
+                    };
+
+                    _openScreenLockForm = lockForm;
+                    lockForm.Show();
+                    lockForm.Activate();
+                    lockForm.BringToFront();
+                }
+                else
+                {
+                    _openScreenLockForm.UpdateLockState(_policy, lockPolicy, _activeSession);
+                }
+            }
+            else if (_openScreenLockForm != null && !_openScreenLockForm.IsDisposed)
+            {
+                _openScreenLockForm.CloseFromRemote();
+            }
+        }
+
+        private void ApplyForceLogoutPolicy()
+        {
+            if (string.IsNullOrWhiteSpace(_policy.ForceLogoutAt) ||
+                !DateTimeOffset.TryParse(_policy.ForceLogoutAt, out DateTimeOffset serverLogoutAt))
+            {
+                return;
+            }
+
+            string? lastHandledRaw = _db.GetMeta("last_handled_force_logout_at");
+            if (!string.IsNullOrWhiteSpace(lastHandledRaw) &&
+                DateTimeOffset.TryParse(lastHandledRaw, out DateTimeOffset lastHandled) &&
+                serverLogoutAt <= lastHandled)
+            {
+                return;
+            }
+
+            // Catat segera ke SQLite agar anti-loop saat poll/restart berikutnya
+            _db.SetMeta("last_handled_force_logout_at", serverLogoutAt.ToString("O"));
+
+            bool shouldLogout = _activeSession != null &&
+                ((_activeStartedAt.HasValue && _activeStartedAt.Value <= serverLogoutAt.AddSeconds(5)) || _isUnlockSession);
+
+            if (!shouldLogout)
+            {
+                return;
+            }
+
+            bool lockActiveNow = _policy.ScreenLock?.IsCurrentlyActive() == true && !IsLockBypassed(_policy.ScreenLock);
+            if (!lockActiveNow && _openScreenLockForm != null && !_openScreenLockForm.IsDisposed)
+            {
+                _openScreenLockForm.CloseFromRemote();
+            }
+
+            EndActiveSession("force_logout", triggerSyncAsync: true);
+
+            _notifyIcon.ShowBalloonTip(
+                3500,
+                "LATEKAJE Lab Agent",
+                "Sesi diakhiri oleh Toolman / Admin",
+                ToolTipIcon.Info);
+
+            if (!lockActiveNow && !_isShuttingDown)
+            {
+                ShowCheckInPopup(forceForSwitchUser: true);
+            }
         }
 
         private void OnDirectoryUpdated()
@@ -319,7 +559,7 @@ namespace LatekajeAgent
             {
                 RefreshTrayUi();
 
-                if (_activeSession == null)
+                if (_activeSession == null && !IsScreenLockOpen())
                 {
                     _autoUpdater.RequestLiveApplyNow();
                     if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
@@ -366,7 +606,7 @@ namespace LatekajeAgent
                 ? $"Durasi: {_activeSession!.DurationMinutes} menit"
                 : "Durasi: Menunggu Check-in";
             _miStatus.Text = isOnline
-                ? "Status: Online · Tersinkron"
+                ? (_realtimeClient.IsConnected ? "Status: Online · Realtime" : "Status: Online · Tersinkron")
                 : "Status: Offline · Antrean SQLite Lokal";
 
             _miSwitchOrCheckIn.Text = hasSession ? "Ganti Pengguna" : "Check-in / Mulai Pakai";
@@ -599,7 +839,9 @@ namespace LatekajeAgent
             WatchdogStateFiles.ClearLastSession();
 
             if ((string.Equals(endReason, "normal", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(endReason, "unlock_expired", StringComparison.OrdinalIgnoreCase)) &&
+                 string.Equals(endReason, "unlock_expired", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(endReason, "force_logout", StringComparison.OrdinalIgnoreCase)) &&
+                !IsScreenLockOpen() &&
                 _autoUpdater.HasPendingUpdate())
             {
                 _autoUpdater.RequestLiveApplyNow();
@@ -741,7 +983,7 @@ namespace LatekajeAgent
                     // Balon notifikasi & trigger live apply sudah dijalankan melalui event UpdateStaged
                     break;
                 case AutoUpdateStatus.AlreadyStaged:
-                    if (_activeSession == null)
+                    if (_activeSession == null && !IsScreenLockOpen())
                     {
                         _autoUpdater.RequestLiveApplyNow();
                         _notifyIcon.ShowBalloonTip(
@@ -812,9 +1054,15 @@ namespace LatekajeAgent
 
             // Tulis penanda graceful-exit sebelum shutdown/logoff agar Watchdog tidak false-alarm
             WatchdogStateFiles.WriteGracefulExitFlag();
+            _realtimeClient.Stop();
 
             try
             {
+                if (_openScreenLockForm != null && !_openScreenLockForm.IsDisposed)
+                {
+                    _openScreenLockForm.CloseFromRemote();
+                }
+
                 EndActiveSession("shutdown", triggerSyncAsync: false);
 
                 // Quick sync maksimal 3 detik sebelum Windows shutdown/logoff
@@ -848,6 +1096,18 @@ namespace LatekajeAgent
                 _notifyIcon.Dispose();
                 _menu.Dispose();
                 _autoUpdater.UpdateStaged -= OnUpdateStaged;
+                _syncManager.PolicyAndDeviceUpdated -= OnPolicyAndDeviceUpdated;
+                _syncManager.RealtimeConfigUpdated -= OnRealtimeConfigUpdated;
+                _syncManager.DirectoryUpdated -= OnDirectoryUpdated;
+                _syncManager.StatusChanged -= OnSyncStatusChanged;
+                _realtimeClient.ConnectionStateChanged -= OnRealtimeConnectionChanged;
+                _realtimeClient.CommandReceived -= OnRealtimeCommandReceived;
+                if (_openScreenLockForm != null && !_openScreenLockForm.IsDisposed)
+                {
+                    _openScreenLockForm.CloseFromRemote();
+                    _openScreenLockForm.Dispose();
+                }
+                _realtimeClient.Dispose();
                 _syncManager.Dispose();
                 _autoUpdater.Dispose();
                 _api.Dispose();

@@ -125,7 +125,7 @@ Buka dashboard NPM (`https://<DOMAIN_NPM_ANDA>/`) → **Hosts → Proxy Hosts �
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 60s;
+    proxy_read_timeout 3600s;
     ```
   - Pastikan container `smk-latekaje-reverb` dijalankan setelah mengisi `REVERB_APP_*` di `./src/.env`:
     ```bash

@@ -13,7 +13,7 @@ namespace LatekajeAgent.Services
 {
     public sealed class ApiClient : IDisposable
     {
-        public const string AgentVersion = "1.4.4";
+        public const string AgentVersion = "1.5.0";
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -242,6 +242,51 @@ namespace LatekajeAgent.Services
                 useAsync: true);
             await sourceStream.CopyToAsync(fileStream, ct).ConfigureAwait(false);
             await fileStream.FlushAsync(ct).ConfigureAwait(false);
+        }
+
+        public async Task<string> AuthorizeChannelAsync(
+            string? authPath,
+            string socketId,
+            string channelName,
+            CancellationToken ct = default)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+            string targetUrl;
+            string rawPath = string.IsNullOrWhiteSpace(authPath)
+                ? "/api/device/broadcasting/auth"
+                : authPath.Trim();
+
+            if (Uri.TryCreate(rawPath, UriKind.Absolute, out Uri? candidate) &&
+                string.Equals(candidate.Host, _baseUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                (candidate.Scheme == Uri.UriSchemeHttp || candidate.Scheme == Uri.UriSchemeHttps))
+            {
+                targetUrl = candidate.ToString();
+            }
+            else
+            {
+                targetUrl = $"{_baseUrl}/{rawPath.TrimStart('/')}";
+            }
+
+            string json = JsonSerializer.Serialize(new BroadcastAuthRequest
+            {
+                SocketId = socketId,
+                ChannelName = channelName,
+            }, JsonOptions);
+
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(targetUrl, content, timeoutCts.Token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            BroadcastAuthResponse? parsed = JsonSerializer.Deserialize<BroadcastAuthResponse>(body, JsonOptions);
+
+            if (parsed == null || string.IsNullOrWhiteSpace(parsed.Auth))
+            {
+                throw new InvalidOperationException("Respons otorisasi channel Reverb tidak valid.");
+            }
+
+            return parsed.Auth;
         }
 
         public void Dispose()
