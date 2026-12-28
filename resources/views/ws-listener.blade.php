@@ -1,9 +1,20 @@
 @if (auth()->check() && ! auth()->user()->isBorrower() && config('broadcasting.default') === 'reverb' && filled(config('broadcasting.connections.reverb.key')))
+@php
+    $lkReverbPublicHost = config('broadcasting.connections.reverb.public.host');
+    $lkReverbPublicPort = config('broadcasting.connections.reverb.public.port');
+    $lkReverbPublicScheme = config('broadcasting.connections.reverb.public.scheme');
+    $lkCanAccessMonitor = \App\Services\DeviceAgentReleaseService::canAccessMonitor(auth()->user());
+@endphp
 <script src="/js/vendor/pusher.min.js?v=8.4.0"></script>
 <script src="/js/vendor/laravel-echo.iife.js?v=2.6.3"></script>
 <script>
 (function () {
     var KEY = @json(config('broadcasting.connections.reverb.key'));
+    var PUBLIC_HOST = @json($lkReverbPublicHost ?: null);
+    var PUBLIC_PORT = @json($lkReverbPublicPort !== null && $lkReverbPublicPort !== '' ? (int) $lkReverbPublicPort : null);
+    var PUBLIC_SCHEME = @json($lkReverbPublicScheme ?: null);
+    var CAN_MONITOR = @json($lkCanAccessMonitor);
+    var CSRF_TOKEN = @json(csrf_token());
     var booted = false;
 
     function boot() {
@@ -16,15 +27,28 @@
         booted = true;
 
         try {
+            var isHttps = PUBLIC_SCHEME
+                ? PUBLIC_SCHEME === 'https'
+                : window.location.protocol === 'https:';
+            var wsHost = PUBLIC_HOST || window.location.hostname;
+            var wsPort = PUBLIC_PORT || (isHttps ? 443 : 80);
+
             var EchoCtor = (window.Echo && window.Echo.default) ? window.Echo.default : window.Echo;
             var echo = new EchoCtor({
                 broadcaster: 'reverb',
                 key: KEY,
-                wsHost: window.location.hostname,
-                wsPort: 8446,
-                wssPort: 8446,
-                forceTLS: window.location.protocol === 'https:',
+                wsHost: wsHost,
+                wsPort: wsPort,
+                wssPort: wsPort,
+                forceTLS: isHttps,
                 enabledTransports: ['ws', 'wss'],
+                authEndpoint: '/broadcasting/auth',
+                auth: {
+                    headers: {
+                        'X-CSRF-TOKEN': CSRF_TOKEN,
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                },
             });
 
             echo.channel('latekaje-lab').listen('.loan.activity', function (e) {
@@ -41,6 +65,31 @@
                     : @json(__('loans.ws_toast_borrow')).replace(':borrower', e.borrower_name).replace(':group', e.group).replace(':code', e.itemCode);
                 toast(msg);
             });
+
+            if (CAN_MONITOR) {
+                var monitorRefreshTimer = null;
+                echo.private('device-monitor').listen('.monitor.updated', function () {
+                    if (window.location.pathname.indexOf('/admin/device-monitor') === -1) {
+                        return;
+                    }
+                    if (document.querySelector('.lk-dm-modal-backdrop')) {
+                        return;
+                    }
+                    clearTimeout(monitorRefreshTimer);
+                    monitorRefreshTimer = setTimeout(function () {
+                        if (document.querySelector('.lk-dm-modal-backdrop')) {
+                            return;
+                        }
+                        try {
+                            if (window.Livewire) {
+                                Livewire.all().forEach(function (c) {
+                                    try { c.$refresh(); } catch (err) {}
+                                });
+                            }
+                        } catch (err) {}
+                    }, 800);
+                });
+            }
         } catch (err) {}
     }
 

@@ -38,6 +38,24 @@ services:
     networks:
       - app-network
 
+  smk-latekaje-reverb:
+    image: webdevops/php-nginx:8.4-alpine
+    container_name: smk-latekaje-reverb
+    working_dir: /var/www/html
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Jakarta
+    volumes:
+      - ./src:/var/www/html
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - app-network
+
 networks:
   app-network:
     external: true

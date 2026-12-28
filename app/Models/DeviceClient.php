@@ -42,6 +42,10 @@ class DeviceClient extends Model
         'unlock_borrower_group',
         'unlock_note',
         'unlock_until',
+        'screen_lock_until',
+        'screen_lock_message',
+        'screen_lock_by',
+        'force_logout_at',
     ];
 
     protected $hidden = [
@@ -59,6 +63,8 @@ class DeviceClient extends Model
             'last_seen_at' => 'datetime',
             'is_active' => 'boolean',
             'unlock_until' => 'datetime',
+            'screen_lock_until' => 'datetime',
+            'force_logout_at' => 'datetime',
         ];
     }
 
@@ -137,6 +143,8 @@ class DeviceClient extends Model
             Setting::boolean('agent_popup_required', true),
             max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
             $this->activeUnlockPayload(),
+            $this->activeScreenLockPayload(),
+            $this->force_logout_at?->toIso8601String(),
             (bool) $this->is_active,
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
@@ -185,6 +193,36 @@ class DeviceClient extends Model
         $this->unlock_borrower_group = null;
         $this->unlock_note = null;
         $this->unlock_until = null;
+        $this->save();
+    }
+
+    public function isScreenLocked(): bool
+    {
+        return $this->screen_lock_until !== null && $this->screen_lock_until->isFuture();
+    }
+
+    /**
+     * @return array{active: bool, message: ?string, locked_by: ?string, until: string}|null
+     */
+    public function activeScreenLockPayload(): ?array
+    {
+        if (! $this->isScreenLocked()) {
+            return null;
+        }
+
+        return [
+            'active' => true,
+            'message' => $this->screen_lock_message,
+            'locked_by' => $this->screen_lock_by,
+            'until' => $this->screen_lock_until->toIso8601String(),
+        ];
+    }
+
+    public function clearScreenLock(): void
+    {
+        $this->screen_lock_until = null;
+        $this->screen_lock_message = null;
+        $this->screen_lock_by = null;
         $this->save();
     }
 }

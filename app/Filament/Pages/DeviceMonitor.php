@@ -11,6 +11,7 @@ use App\Models\Setting;
 use App\Services\ActivityLogger;
 use App\Services\DeviceAgentReleaseService;
 use App\Services\DeviceAgentService;
+use App\Services\DeviceRealtimeBroadcaster;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
@@ -18,13 +19,10 @@ use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\ValidationException;
-use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
-use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 
 class DeviceMonitor extends Page
 {
-    use WithFileUploads;
     use WithPagination;
 
     public const TAB_DEVICES = 'devices';
@@ -34,6 +32,8 @@ class DeviceMonitor extends Page
     public const TAB_SETTINGS = 'settings';
 
     public const ONLINE_THRESHOLD_SECONDS = 60;
+
+    public const DEFAULT_LOCK_MESSAGE = 'Perhatikan penjelasan di depan — sesi Anda tetap aktif.';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedComputerDesktop;
 
@@ -114,6 +114,31 @@ class DeviceMonitor extends Page
 
     public string $roomUnlockUntil = '';
 
+    // Tab 1: Kunci Layar Sementara Per-PC Modal (Superadmin, KKK, Toolman)
+    public bool $showLockModal = false;
+
+    public ?int $lockClientId = null;
+
+    public string $lockClientLabel = '';
+
+    public string $lockMessage = self::DEFAULT_LOCK_MESSAGE;
+
+    public int $lockDurationMinutes = 30;
+
+    // Tab 1: Kunci Layar Sementara Per-Ruangan Modal (Superadmin, KKK, Toolman)
+    public bool $showRoomLockModal = false;
+
+    public string $roomLockLocationId = '';
+
+    public string $roomLockMessage = self::DEFAULT_LOCK_MESSAGE;
+
+    public int $roomLockDurationMinutes = 30;
+
+    // Tab 1: Logout Paksa Per-Ruangan Modal (Superadmin, KKK, Toolman)
+    public bool $showRoomLogoutModal = false;
+
+    public string $roomLogoutLocationId = '';
+
     // Tab 1: One-time ready package banner
     /** @var array<string, mixed>|null */
     public ?array $readyPackage = null;
@@ -137,14 +162,6 @@ class DeviceMonitor extends Page
     public array $selectedSessionIds = [];
 
     public bool $selectAllSessionsOnPage = false;
-
-    // Tab 3: Release Upload (KKK & Superadmin only)
-    /** @var TemporaryUploadedFile|null */
-    public $releaseFile = null;
-
-    public string $releaseVersion = '';
-
-    public string $releaseChangelog = '';
 
     // Tab 3: Global Settings (KKK & Superadmin only)
     public int $settingDefaultLevel = DeviceClient::LEVEL_TIMELINE;
@@ -657,6 +674,10 @@ class DeviceMonitor extends Page
             ],
         );
 
+        $client->refresh();
+        DeviceRealtimeBroadcaster::sendDeviceCommand($client, 'unlock_updated', $client->activeUnlockPayload());
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('unlock_updated', $client->id);
+
         $this->closeUnlockModal();
 
         Notification::make()
@@ -688,6 +709,10 @@ class DeviceMonitor extends Page
                 'previous_borrower_name' => $prevName,
             ],
         );
+
+        $client->refresh();
+        DeviceRealtimeBroadcaster::sendDeviceCommand($client, 'unlock_cleared', null);
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('unlock_cleared', $client->id);
 
         $this->closeUnlockModal();
 
@@ -778,6 +803,20 @@ class DeviceMonitor extends Page
             ],
         );
 
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $locId,
+            action: 'unlock_updated',
+            unlock: [
+                'active' => true,
+                'mode' => $this->roomUnlockMode,
+                'borrower_name' => $borrowerName,
+                'borrower_group' => $borrowerGroup,
+                'note' => $note,
+                'until' => $until->toIso8601String(),
+            ],
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_unlock_updated');
+
         $this->closeRoomUnlockModal();
 
         Notification::make()
@@ -822,6 +861,13 @@ class DeviceMonitor extends Page
             ],
         );
 
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $locId,
+            action: 'unlock_cleared',
+            unlock: null,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_unlock_cleared');
+
         $this->closeRoomUnlockModal();
 
         Notification::make()
@@ -829,6 +875,417 @@ class DeviceMonitor extends Page
             ->body("{$affected} PC aktif di {$location->label} kembali ke mode check-in normal.")
             ->success()
             ->send();
+    }
+
+    public function openLockModal(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+
+        $this->lockClientId = $client->id;
+        $this->lockClientLabel = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+        $this->lockMessage = filled($client->screen_lock_message)
+            ? (string) $client->screen_lock_message
+            : self::DEFAULT_LOCK_MESSAGE;
+        $this->lockDurationMinutes = 30;
+        $this->resetValidation();
+        $this->showLockModal = true;
+    }
+
+    public function closeLockModal(): void
+    {
+        $this->showLockModal = false;
+        $this->lockClientId = null;
+    }
+
+    public function setLockDuration(int $minutes): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+        $this->lockDurationMinutes = max(1, min(1440, $minutes));
+    }
+
+    public function saveDeviceLock(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor($user), 403);
+
+        $this->validate([
+            'lockMessage' => ['nullable', 'string', 'max:200'],
+            'lockDurationMinutes' => ['required', 'integer', 'min:1', 'max:1440'],
+        ]);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail((int) $this->lockClientId);
+        $until = now()->addMinutes((int) $this->lockDurationMinutes);
+        $message = filled($this->lockMessage) ? trim($this->lockMessage) : self::DEFAULT_LOCK_MESSAGE;
+        $lockedBy = mb_substr(trim((string) ($user?->name ?? 'Pengelola')), 0, 100);
+
+        $client->update([
+            'screen_lock_until' => $until,
+            'screen_lock_message' => $message,
+            'screen_lock_by' => $lockedBy,
+        ]);
+
+        $client->refresh();
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_client.screen_locked',
+            "Mengunci layar sementara {$label} selama {$this->lockDurationMinutes} mnt (s/d {$until->format('H:i')})",
+            $client,
+            [
+                'screen_lock_until' => $until->toIso8601String(),
+                'screen_lock_message' => $message,
+                'screen_lock_by' => $lockedBy,
+                'duration_minutes' => (int) $this->lockDurationMinutes,
+            ],
+        );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($client, 'screen_lock');
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('screen_lock', $client->id);
+
+        $this->closeLockModal();
+
+        Notification::make()
+            ->title('Layar Perangkat Dikunci')
+            ->body("{$label} dikunci sementara hingga pukul {$until->format('H:i')}.")
+            ->success()
+            ->send();
+    }
+
+    public function unlockDeviceScreen(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $client->clearScreenLock();
+        $client->refresh();
+
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_client.screen_unlocked',
+            "Membuka kunci layar sementara {$label}",
+            $client,
+        );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($client, 'screen_unlock');
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('screen_unlock', $client->id);
+
+        Notification::make()
+            ->title('Kunci Layar Dibuka')
+            ->body("Layar {$label} kembali aktif normal.")
+            ->success()
+            ->send();
+    }
+
+    public function forceLogoutDevice(int $deviceClientId): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
+        $now = now();
+        $isOffline = $client->last_seen_at === null
+            || $client->last_seen_at->lt($now->copy()->subSeconds(self::ONLINE_THRESHOLD_SECONDS));
+
+        $client->update([
+            'force_logout_at' => $now,
+            'unlock_mode' => null,
+            'unlock_borrower_name' => null,
+            'unlock_borrower_group' => null,
+            'unlock_note' => null,
+            'unlock_until' => null,
+        ]);
+
+        $closedSessions = 0;
+        if ($isOffline) {
+            $closedSessions = $this->closeActiveSessionsAsForceLogout([$client->id], $now);
+        }
+
+        $client->refresh();
+        $label = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
+
+        ActivityLogger::log(
+            'device_client.force_logout',
+            "Mengirim Logout Paksa ke {$label}".($closedSessions > 0 ? " (menutup {$closedSessions} sesi offline)" : ''),
+            $client,
+            [
+                'force_logout_at' => $now->toIso8601String(),
+                'was_offline' => $isOffline,
+                'closed_offline_sessions' => $closedSessions,
+            ],
+        );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($client, 'force_logout', null);
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('force_logout', $client->id);
+
+        Notification::make()
+            ->title('Logout Paksa Dikirim')
+            ->body(
+                $closedSessions > 0
+                    ? "Perintah dikirim ke {$label} dan {$closedSessions} sesi offline telah ditutup."
+                    : "Perintah Logout Paksa dikirim ke {$label}."
+            )
+            ->warning()
+            ->send();
+    }
+
+    public function openRoomLockModal(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->roomLockLocationId = $this->deviceLocationId;
+        $this->roomLockMessage = self::DEFAULT_LOCK_MESSAGE;
+        $this->roomLockDurationMinutes = 30;
+        $this->resetValidation();
+        $this->showRoomLockModal = true;
+    }
+
+    public function closeRoomLockModal(): void
+    {
+        $this->showRoomLockModal = false;
+    }
+
+    public function setRoomLockDuration(int $minutes): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+        $this->roomLockDurationMinutes = max(1, min(1440, $minutes));
+    }
+
+    public function saveRoomLock(): void
+    {
+        $user = auth()->user();
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor($user), 403);
+
+        $this->validate([
+            'roomLockLocationId' => ['required', 'integer', 'exists:locations,id'],
+            'roomLockMessage' => ['nullable', 'string', 'max:200'],
+            'roomLockDurationMinutes' => ['required', 'integer', 'min:1', 'max:1440'],
+        ], [
+            'roomLockLocationId.required' => 'Pilih ruangan terlebih dahulu.',
+        ]);
+
+        $locId = (int) $this->roomLockLocationId;
+        $location = Location::query()->findOrFail($locId);
+        $until = now()->addMinutes((int) $this->roomLockDurationMinutes);
+        $message = filled($this->roomLockMessage) ? trim($this->roomLockMessage) : self::DEFAULT_LOCK_MESSAGE;
+        $lockedBy = mb_substr(trim((string) ($user?->name ?? 'Pengelola')), 0, 100);
+
+        $affected = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId))
+            ->update([
+                'screen_lock_until' => $until,
+                'screen_lock_message' => $message,
+                'screen_lock_by' => $lockedBy,
+            ]);
+
+        ActivityLogger::log(
+            'device_client.room_screen_locked',
+            "Mengunci layar massal di {$location->label} ({$affected} PC aktif) s/d {$until->format('H:i')}",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+                'screen_lock_until' => $until->toIso8601String(),
+                'screen_lock_message' => $message,
+                'screen_lock_by' => $lockedBy,
+                'duration_minutes' => (int) $this->roomLockDurationMinutes,
+            ],
+        );
+
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $locId,
+            action: 'screen_lock',
+            screenLock: [
+                'active' => true,
+                'message' => $message,
+                'locked_by' => $lockedBy,
+                'until' => $until->toIso8601String(),
+            ],
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_screen_lock');
+
+        $this->closeRoomLockModal();
+
+        Notification::make()
+            ->title('Kunci Layar Ruangan Diaktifkan')
+            ->body("{$affected} PC aktif di {$location->label} dikunci hingga pukul {$until->format('H:i')}.")
+            ->success()
+            ->send();
+    }
+
+    public function clearRoomLock(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->validate([
+            'roomLockLocationId' => ['required', 'integer', 'exists:locations,id'],
+        ], [
+            'roomLockLocationId.required' => 'Pilih ruangan terlebih dahulu.',
+        ]);
+
+        $locId = (int) $this->roomLockLocationId;
+        $location = Location::query()->findOrFail($locId);
+
+        $affected = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId))
+            ->update([
+                'screen_lock_until' => null,
+                'screen_lock_message' => null,
+                'screen_lock_by' => null,
+            ]);
+
+        ActivityLogger::log(
+            'device_client.room_screen_unlocked',
+            "Membuka kunci layar massal di {$location->label} ({$affected} PC aktif)",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+            ],
+        );
+
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $locId,
+            action: 'screen_unlock',
+            screenLock: null,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_screen_unlock');
+
+        $this->closeRoomLockModal();
+
+        Notification::make()
+            ->title('Kunci Layar Ruangan Dibuka')
+            ->body("{$affected} PC aktif di {$location->label} telah dibuka kembali.")
+            ->success()
+            ->send();
+    }
+
+    public function openRoomLogoutModal(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->roomLogoutLocationId = $this->deviceLocationId;
+        $this->resetValidation();
+        $this->showRoomLogoutModal = true;
+    }
+
+    public function closeRoomLogoutModal(): void
+    {
+        $this->showRoomLogoutModal = false;
+    }
+
+    public function forceLogoutRoom(): void
+    {
+        abort_unless(DeviceAgentReleaseService::canAccessMonitor(auth()->user()), 403);
+
+        $this->validate([
+            'roomLogoutLocationId' => ['required', 'integer', 'exists:locations,id'],
+        ], [
+            'roomLogoutLocationId.required' => 'Pilih ruangan terlebih dahulu.',
+        ]);
+
+        $locId = (int) $this->roomLogoutLocationId;
+        $location = Location::query()->findOrFail($locId);
+        $now = now();
+        $offlineCutoff = $now->copy()->subSeconds(self::ONLINE_THRESHOLD_SECONDS);
+
+        $roomClients = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $locId))
+            ->get(['id', 'last_seen_at']);
+
+        $clientIds = $roomClients->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $offlineIds = $roomClients
+            ->filter(fn (DeviceClient $dc): bool => $dc->last_seen_at === null || $dc->last_seen_at->lt($offlineCutoff))
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $affected = $clientIds === []
+            ? 0
+            : DeviceClient::query()
+                ->whereIn('id', $clientIds)
+                ->update([
+                    'force_logout_at' => $now,
+                    'unlock_mode' => null,
+                    'unlock_borrower_name' => null,
+                    'unlock_borrower_group' => null,
+                    'unlock_note' => null,
+                    'unlock_until' => null,
+                ]);
+
+        $closedSessions = $offlineIds === []
+            ? 0
+            : $this->closeActiveSessionsAsForceLogout($offlineIds, $now);
+
+        ActivityLogger::log(
+            'device_client.room_force_logout',
+            "Mengirim Logout Paksa massal di {$location->label} ({$affected} PC aktif)",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+                'closed_offline_sessions' => $closedSessions,
+                'force_logout_at' => $now->toIso8601String(),
+            ],
+        );
+
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $locId,
+            action: 'force_logout',
+            screenLock: null,
+            forceLogoutAt: $now->toIso8601String(),
+            unlock: null,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_force_logout');
+
+        $this->closeRoomLogoutModal();
+
+        Notification::make()
+            ->title('Logout Paksa Ruangan Dikirim')
+            ->body(
+                $closedSessions > 0
+                    ? "{$affected} PC aktif di {$location->label} menerima Logout Paksa ({$closedSessions} sesi offline ditutup)."
+                    : "{$affected} PC aktif di {$location->label} menerima perintah Logout Paksa."
+            )
+            ->warning()
+            ->send();
+    }
+
+    /**
+     * @param  array<int, int>  $deviceClientIds
+     */
+    private function closeActiveSessionsAsForceLogout(array $deviceClientIds, Carbon $now): int
+    {
+        if ($deviceClientIds === []) {
+            return 0;
+        }
+
+        $openSessions = DeviceUsageSession::query()
+            ->whereIn('device_client_id', $deviceClientIds)
+            ->whereNull('ended_at')
+            ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+            ->get(['id', 'started_at']);
+
+        foreach ($openSessions as $session) {
+            $duration = $session->started_at !== null
+                ? max(0, (int) $session->started_at->diffInMinutes($now))
+                : 0;
+
+            $session->update([
+                'ended_at' => $now,
+                'duration_minutes' => $duration,
+                'end_reason' => DeviceUsageSession::END_REASON_FORCE_LOGOUT,
+            ]);
+        }
+
+        return $openSessions->count();
     }
 
     public function openSessionDetail(int $sessionId): void
@@ -956,39 +1413,6 @@ class DeviceMonitor extends Page
         Notification::make()
             ->title('Riwayat Sesi Terpilih Dihapus')
             ->body("{$deleted} riwayat sesi berhasil dihapus.")
-            ->success()
-            ->send();
-    }
-
-    public function uploadRelease(): void
-    {
-        $user = auth()->user();
-        abort_unless(DeviceAgentReleaseService::canManageSensitive($user), 403);
-
-        $this->validate([
-            'releaseFile' => ['required', 'file', 'max:81920'],
-            'releaseVersion' => ['required', 'string', 'max:32'],
-            'releaseChangelog' => ['nullable', 'string', 'max:2000'],
-        ], [
-            'releaseFile.required' => 'Pilih file LATEKAJE-Agent.exe terlebih dahulu.',
-            'releaseFile.max' => 'Ukuran file maksimal 80 MB.',
-            'releaseVersion.required' => 'Nomor versi wajib diisi (contoh: 1.0.0).',
-        ]);
-
-        $stored = DeviceAgentReleaseService::storeRelease(
-            $this->releaseFile,
-            $this->releaseVersion,
-            $this->releaseChangelog,
-            $user,
-        );
-
-        $this->releaseFile = null;
-        $this->releaseVersion = '';
-        $this->releaseChangelog = '';
-
-        Notification::make()
-            ->title("Rilis v{$stored['version']} Berhasil Diunggah")
-            ->body("SHA-256: ".substr($stored['sha256'], 0, 16).'...')
             ->success()
             ->send();
     }
@@ -1154,17 +1578,37 @@ class DeviceMonitor extends Page
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        $activeClientIds = $onlineClientIds === []
-            ? []
-            : DeviceUsageSession::query()
+        $activeSessionsByClient = [];
+        if ($onlineClientIds !== []) {
+            $openSessions = DeviceUsageSession::query()
                 ->whereNull('ended_at')
                 ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
                 ->whereIn('device_client_id', $onlineClientIds)
                 ->where('started_at', '>=', now()->subHours(24))
-                ->distinct()
-                ->pluck('device_client_id')
-                ->map(fn ($id) => (int) $id)
-                ->all();
+                ->orderByDesc('started_at')
+                ->orderByDesc('id')
+                ->get(['device_client_id', 'borrower_code', 'borrower_name', 'borrower_group', 'started_at']);
+
+            foreach ($openSessions as $sessionRow) {
+                $cid = (int) $sessionRow->device_client_id;
+                if (isset($activeSessionsByClient[$cid])) {
+                    continue;
+                }
+
+                $codeUpper = strtoupper(trim((string) ($sessionRow->borrower_code ?? '')));
+                $groupUpper = strtoupper(trim((string) ($sessionRow->borrower_group ?? '')));
+
+                $activeSessionsByClient[$cid] = [
+                    'borrower_code' => $sessionRow->borrower_code,
+                    'borrower_name' => (string) $sessionRow->borrower_name,
+                    'borrower_group' => $sessionRow->borrower_group,
+                    'started_at' => $sessionRow->started_at,
+                    'is_technician' => $codeUpper === 'TEKNISI' || $groupUpper === 'TEKNISI',
+                ];
+            }
+        }
+
+        $activeClientIds = array_keys($activeSessionsByClient);
 
         $standbyClientIds = array_values(array_diff($onlineClientIds, $activeClientIds));
 
@@ -1300,9 +1744,9 @@ class DeviceMonitor extends Page
         $currentRelease = DeviceAgentReleaseService::currentRelease();
         $hasTechnicianPin = filled(Setting::get('agent_technician_pin_hash', ''));
 
-        // Hitung jumlah PC aktif per ruangan untuk modal Mode Khusus Massal
+        // Hitung jumlah PC aktif per ruangan untuk modal aksi massal ruangan
         $roomActiveCounts = [];
-        if ($this->showRoomUnlockModal) {
+        if ($this->showRoomUnlockModal || $this->showRoomLockModal || $this->showRoomLogoutModal) {
             $roomActiveCounts = DeviceClient::query()
                 ->join('asset_items', 'asset_items.id', '=', 'device_clients.asset_item_id')
                 ->where('device_clients.is_active', true)
@@ -1329,6 +1773,7 @@ class DeviceMonitor extends Page
                 'alert' => $alertCount,
             ],
             'activeClientIds' => $activeClientIds,
+            'activeSessionsByClient' => $activeSessionsByClient,
             'standbyClientIds' => $standbyClientIds,
             'onlineClientIds' => $onlineClientIds,
             'devices' => $devices,

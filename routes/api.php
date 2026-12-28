@@ -24,6 +24,7 @@ Route::prefix('device')
             Route::post('/sessions/sync', [DeviceAgentController::class, 'syncSessions'])->name('api.device.sessions.sync');
             Route::post('/damage-report', [DeviceAgentController::class, 'damageReport'])->name('api.device.damage-report');
             Route::post('/tamper-alert', [DeviceAgentController::class, 'tamperAlert'])->name('api.device.tamper-alert');
+            Route::post('/broadcasting/auth', [DeviceAgentController::class, 'broadcastingAuth'])->name('api.device.broadcasting.auth');
         });
 
         Route::post('/verify-login', [DeviceAgentController::class, 'verifyLogin'])
@@ -74,6 +75,7 @@ Route::prefix('v1')
             Route::prefix('agent/releases')->group(function (): void {
                 Route::get('/current', [AgentReleaseApiController::class, 'current'])->name('api.v1.agent.releases.current');
                 Route::post('/', [AgentReleaseApiController::class, 'store'])->name('api.v1.agent.releases.store');
+                Route::delete('/current', [AgentReleaseApiController::class, 'destroy'])->name('api.v1.agent.releases.destroy');
             });
         });
     });

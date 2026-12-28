@@ -13,6 +13,7 @@ use App\Services\ActivityLogger;
 use App\Services\DamageTicketService;
 use App\Services\DeviceAgentReleaseService;
 use App\Services\DeviceAgentService;
+use App\Services\DeviceRealtimeBroadcaster;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,10 +49,45 @@ class DeviceAgentController extends Controller
             ]
             : null;
 
+        $locId = $client->assetItem?->location_id;
+        $realtimePayload = null;
+        if (DeviceRealtimeBroadcaster::isEnabled()) {
+            $scheme = trim((string) config('broadcasting.connections.reverb.public.scheme', ''));
+            if ($scheme === '') {
+                $scheme = (string) (parse_url((string) config('app.url'), PHP_URL_SCHEME) ?: 'https');
+            }
+            $host = trim((string) config('broadcasting.connections.reverb.public.host', ''));
+            if ($host === '') {
+                $host = (string) (parse_url((string) config('app.url'), PHP_URL_HOST) ?: $request->getHost());
+            }
+            $configuredPort = config('broadcasting.connections.reverb.public.port');
+            $port = ($configuredPort !== null && $configuredPort !== '')
+                ? (int) $configuredPort
+                : ($scheme === 'https' ? 443 : 80);
+
+            $channels = ["private-device.{$client->client_uid}"];
+            if ($locId !== null) {
+                $channels[] = "private-device-room.{$locId}";
+            }
+
+            $realtimePayload = [
+                'enabled' => true,
+                'app_key' => (string) config('broadcasting.connections.reverb.key'),
+                'host' => $host,
+                'port' => $port,
+                'scheme' => $scheme,
+                'auth_path' => '/api/device/broadcasting/auth',
+                'channels' => $channels,
+            ];
+        }
+
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('bootstrap', $client->id);
+
         return response()->json([
             'device' => [
                 'client_uid' => $client->client_uid,
                 'asset_item_id' => $client->asset_item_id,
+                'location_id' => $locId,
                 'asset_qr' => $client->assetItem?->nomor_seri_atau_qr,
                 'asset_name' => $client->assetItem?->asset?->nama_alat,
                 'location' => $client->assetItem?->location?->label,
@@ -66,10 +102,52 @@ class DeviceAgentController extends Controller
                 'technician_pin_hash' => Setting::get('agent_technician_pin_hash'),
                 'device_salt' => $client->device_salt,
                 'unlock' => $client->activeUnlockPayload(),
+                'screen_lock' => $client->activeScreenLockPayload(),
+                'force_logout_at' => $client->force_logout_at?->toIso8601String(),
             ],
+            'realtime' => $realtimePayload,
             'release' => $releasePayload,
             'directory_version' => $directoryVersion,
             'server_time' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function broadcastingAuth(Request $request): JsonResponse
+    {
+        $client = $this->deviceClient($request);
+        $client->loadMissing('assetItem');
+
+        $validated = $request->validate([
+            'socket_id' => ['required', 'string', 'regex:/^\d+\.\d+$/'],
+            'channel_name' => ['required', 'string', 'max:120'],
+        ]);
+
+        $key = (string) config('broadcasting.connections.reverb.key', '');
+        $secret = (string) config('broadcasting.connections.reverb.secret', '');
+
+        if (config('broadcasting.default') !== 'reverb' || $key === '' || $secret === '') {
+            return response()->json([
+                'message' => 'Layanan realtime Reverb tidak aktif.',
+            ], 503);
+        }
+
+        $channelName = (string) $validated['channel_name'];
+        $allowedChannels = ["private-device.{$client->client_uid}"];
+        if ($client->assetItem?->location_id !== null) {
+            $allowedChannels[] = "private-device-room.{$client->assetItem->location_id}";
+        }
+
+        if (! in_array($channelName, $allowedChannels, true)) {
+            return response()->json([
+                'message' => 'Akses channel ditolak untuk perangkat ini.',
+            ], 403);
+        }
+
+        $socketId = (string) $validated['socket_id'];
+        $sig = hash_hmac('sha256', "{$socketId}:{$channelName}", $secret);
+
+        return response()->json([
+            'auth' => "{$key}:{$sig}",
         ]);
     }
 
@@ -103,6 +181,8 @@ class DeviceAgentController extends Controller
             'popup_required' => Setting::boolean('agent_popup_required', true),
             'sync_interval_sec' => max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
             'unlock' => $client->activeUnlockPayload(),
+            'screen_lock' => $client->activeScreenLockPayload(),
+            'force_logout_at' => $client->force_logout_at?->toIso8601String(),
             'release_version' => $releaseVersion !== '' ? $releaseVersion : null,
             'server_time' => now()->toIso8601String(),
         ]);
@@ -362,6 +442,8 @@ class DeviceAgentController extends Controller
             $request->ip(),
         );
 
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('session_synced', $client->id);
+
         return response()->json([
             'ok' => true,
             'accepted_uuids' => $result['accepted_uuids'],
@@ -538,6 +620,8 @@ class DeviceAgentController extends Controller
                 $waThrottled = true;
             }
         }
+
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('tamper_alert', $client->id);
 
         return response()->json([
             'ok' => true,

@@ -1,6 +1,13 @@
 @php
     use App\Filament\Pages\DeviceMonitor;
     use App\Services\DeviceAgentReleaseService;
+    $anyModalOpen = $showRegisterModal
+        || $showEditModal
+        || $showUnlockModal
+        || $showRoomUnlockModal
+        || $showLockModal
+        || $showRoomLockModal
+        || $showRoomLogoutModal;
 @endphp
 
 <x-filament-panels::page>
@@ -70,6 +77,8 @@
         .lk-dm-badge-success { background: var(--lk-success-soft); color: var(--lk-success-text); }
         .lk-dm-badge-info { background: var(--lk-info-soft); color: var(--lk-info-text); }
         .lk-dm-badge-amber { background: var(--lk-primary-soft); color: var(--lk-primary-text); }
+        .lk-dm-badge-warning { background: #fef08a; color: #854d0e; border: 1px solid #facc15; }
+        .dark .lk-dm-badge-warning { background: rgba(250, 204, 21, 0.22); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.55); }
         .lk-dm-badge-danger { background: var(--lk-danger-soft); color: var(--lk-danger-text); }
         .lk-dm-badge-muted { background: var(--lk-surface-alt); color: var(--lk-text-muted); border: 1px solid var(--lk-border-subtle); }
         .lk-dm-code {
@@ -124,7 +133,7 @@
             @if ($activeTab === DeviceMonitor::TAB_DEVICES)
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.65rem;">
                     <span class="lk-dm-sub" style="margin:0;font-size:0.75rem;">
-                        {{ (! $showRegisterModal && ! $showEditModal && ! $showUnlockModal && ! $showRoomUnlockModal) ? 'Live · Auto-refresh 15 dtk' : 'Auto-refresh dijeda' }}
+                        {{ ! $anyModalOpen ? 'Live · Auto-refresh 15 dtk' : 'Auto-refresh dijeda' }}
                     </span>
                     <button type="button" wire:click="openRegisterModal" class="lk-dm-btn lk-dm-btn-primary">
                         + Daftarkan PC / Laptop
@@ -161,7 +170,7 @@
         {{-- ============================================================= --}}
         @if ($activeTab === DeviceMonitor::TAB_DEVICES)
             <div
-                @if (! $showRegisterModal && ! $showEditModal && ! $showUnlockModal && ! $showRoomUnlockModal) wire:poll.15s.visible @endif
+                @if (! $anyModalOpen) wire:poll.15s.visible @endif
                 style="display:flex;flex-direction:column;gap:1rem;"
             >
             <div class="lk-dm-kpi-grid">
@@ -205,6 +214,24 @@
                         🔓 Mode Khusus Ruangan
                     </button>
 
+                    <button
+                        type="button"
+                        wire:click="openRoomLockModal"
+                        class="lk-dm-btn"
+                        title="Kunci atau buka kunci layar sementara untuk semua PC aktif dalam 1 ruangan"
+                    >
+                        🔒 Kunci Layar Ruangan
+                    </button>
+
+                    <button
+                        type="button"
+                        wire:click="openRoomLogoutModal"
+                        class="lk-dm-btn lk-dm-btn-danger"
+                        title="Akhiri sesi aktif secara paksa untuk semua PC aktif dalam 1 ruangan"
+                    >
+                        ⏏ Logout Paksa Ruangan
+                    </button>
+
                     <input
                         type="text"
                         wire:model.live.debounce.300ms="deviceSearch"
@@ -238,7 +265,9 @@
                                 @foreach ($devices as $dc)
                                     @php
                                         $isInUse = in_array((int) $dc->id, $activeClientIds, true);
+                                        $activeSession = $activeSessionsByClient[(int) $dc->id] ?? null;
                                         $isStandby = in_array((int) $dc->id, $standbyClientIds, true);
+                                        $isScreenLocked = $dc->isScreenLocked();
                                         $effLevel = $dc->effectiveTrackingLevel();
                                         $effDdmm = $dc->effectiveRequireDdmm();
                                         $effAuthMode = $dc->effectiveAuthMode();
@@ -273,10 +302,46 @@
                                                 <span class="lk-dm-badge lk-dm-badge-danger">Nonaktif</span>
                                             @elseif ($isInUse)
                                                 <span class="lk-dm-badge lk-dm-badge-success">🟢 Aktif Dipakai</span>
+                                                @if ($activeSession)
+                                                    @if ($activeSession['is_technician'])
+                                                        @php
+                                                            $techName = trim((string) ($activeSession['borrower_name'] ?? ''));
+                                                            $techLabel = ($techName !== '' && ! in_array(strtolower($techName), ['teknisi', 'mode teknisi'], true))
+                                                                ? "🔧 Mode Teknisi · {$techName}"
+                                                                : '🔧 Mode Teknisi';
+                                                        @endphp
+                                                        <div style="margin-top:0.3rem;">
+                                                            <span class="lk-dm-badge lk-dm-badge-warning" style="white-space:normal;">
+                                                                {{ $techLabel }}
+                                                            </span>
+                                                        </div>
+                                                    @elseif (! ($dc->isUnlockActive() && trim((string) $dc->unlock_borrower_name) === trim((string) ($activeSession['borrower_name'] ?? ''))))
+                                                        @php
+                                                            $activeUserLabel = $activeSession['borrower_name']
+                                                                .(filled($activeSession['borrower_group'] ?? null) ? ' · '.$activeSession['borrower_group'] : '');
+                                                        @endphp
+                                                        <div class="lk-dm-sub" style="margin-top:0.25rem;color:var(--lk-text);font-weight:600;">
+                                                            👤 {{ $activeUserLabel }}
+                                                        </div>
+                                                    @endif
+                                                @endif
                                             @elseif ($isStandby)
                                                 <span class="lk-dm-badge lk-dm-badge-info">🔵 Standby (Layar Kunci)</span>
                                             @else
                                                 <span class="lk-dm-badge lk-dm-badge-muted">⚫ Offline / Mati</span>
+                                            @endif
+
+                                            @if ($isScreenLocked)
+                                                <div style="margin-top:0.3rem;">
+                                                    <span class="lk-dm-badge lk-dm-badge-warning" style="white-space:normal;">
+                                                        🔒 Layar Dikunci (s/d {{ $dc->screen_lock_until?->format('H:i') }})
+                                                    </span>
+                                                    @if (filled($dc->screen_lock_message))
+                                                        <div class="lk-dm-sub" style="margin-top:0.15rem;max-width:240px;">
+                                                            {{ $dc->screen_lock_message }}
+                                                        </div>
+                                                    @endif
+                                                </div>
                                             @endif
 
                                             @if ($dc->isUnlockActive())
@@ -347,6 +412,35 @@
                                                 >
                                                     🔓 Mode Khusus
                                                 </button>
+
+                                                @if ($isScreenLocked)
+                                                    <button
+                                                        type="button"
+                                                        wire:click="unlockDeviceScreen({{ $dc->id }})"
+                                                        class="lk-dm-btn lk-dm-btn-sm"
+                                                    >
+                                                        🔓 Buka Layar
+                                                    </button>
+                                                @else
+                                                    <button
+                                                        type="button"
+                                                        wire:click="openLockModal({{ $dc->id }})"
+                                                        class="lk-dm-btn lk-dm-btn-sm"
+                                                    >
+                                                        🔒 Kunci Layar
+                                                    </button>
+                                                @endif
+
+                                                @if ($isInUse || $dc->isUnlockActive())
+                                                    <button
+                                                        type="button"
+                                                        wire:click="forceLogoutDevice({{ $dc->id }})"
+                                                        wire:confirm="Akhiri sesi aktif pada PC ini secara paksa dan kembalikan ke layar Check-In?"
+                                                        class="lk-dm-btn lk-dm-btn-sm lk-dm-btn-danger"
+                                                    >
+                                                        ⏏ Logout Paksa
+                                                    </button>
+                                                @endif
 
                                                 @if ($canManageSensitive)
                                                     <button
@@ -556,11 +650,14 @@
                                         </td>
                                         <td>
                                             @php
-                                                $endReasonLabel = $s->end_reason === \App\Models\DeviceUsageSession::END_REASON_UNLOCK_EXPIRED
-                                                    ? 'Mode Khusus Selesai'
-                                                    : $s->end_reason;
+                                                $endReasonLabel = match ($s->end_reason) {
+                                                    \App\Models\DeviceUsageSession::END_REASON_UNLOCK_EXPIRED => 'Mode Khusus Selesai',
+                                                    \App\Models\DeviceUsageSession::END_REASON_FORCE_LOGOUT => 'Logout Paksa',
+                                                    default => $s->end_reason,
+                                                };
                                                 $endReasonClass = match ($s->end_reason) {
                                                     'active' => 'lk-dm-badge-success',
+                                                    'force_logout' => 'lk-dm-badge-danger',
                                                     'unclean_recovery', 'unlock_expired' => 'lk-dm-badge-amber',
                                                     default => 'lk-dm-badge-muted',
                                                 };
@@ -655,7 +752,7 @@
                 @endif
             </div>
 
-            {{-- Blok 2: Upload Rilis .exe Baru (Khusus Superadmin & KKK) --}}
+            {{-- Blok 2: Kelola Rilis .exe (API-Only — Khusus Superadmin & KKK) --}}
             @if ($canManageSensitive)
                 <div class="lk-dm-card">
                     <div class="lk-dm-card-head">
@@ -675,77 +772,12 @@
                         @endif
                     </div>
 
-                    <form
-                        wire:submit="uploadRelease"
-                        x-data="{ uploading: false, progress: 0, uploadError: false }"
-                        x-on:livewire-upload-start="uploading = true; progress = 0; uploadError = false"
-                        x-on:livewire-upload-finish="uploading = false; progress = 100"
-                        x-on:livewire-upload-cancel="uploading = false; progress = 0"
-                        x-on:livewire-upload-error="uploading = false; uploadError = true"
-                        x-on:livewire-upload-progress="progress = $event.detail.progress"
-                        style="display:flex;flex-direction:column;gap:0.8rem;"
-                    >
-                        <div class="lk-dm-form-grid">
-                            <label class="lk-dm-field">
-                                <span>File LATEKAJE-Agent.exe</span>
-                                <input type="file" wire:model="releaseFile" accept=".exe" class="lk-dm-input" />
-                                @error('releaseFile') <span class="lk-dm-err">{{ $message }}</span> @enderror
-
-                                <div x-show="uploading" x-cloak style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.25rem;">
-                                    <div class="lk-dm-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" x-bind:aria-valuenow="progress">
-                                        <div
-                                            style="background:var(--lk-primary);height:100%;transition:width 0.15s ease;"
-                                            x-bind:style="{ width: progress + '%' }"
-                                        ></div>
-                                    </div>
-                                    <div class="lk-dm-sub" style="margin:0;color:var(--lk-primary-text);font-weight:600;">
-                                        Mengunggah file ke server... <span x-text="progress"></span>% (mohon tunggu hingga 100%)
-                                    </div>
-                                </div>
-
-                                <div
-                                    x-show="uploadError"
-                                    x-cloak
-                                    style="margin-top:0.25rem;padding:0.45rem 0.65rem;border-radius:0.5rem;background:var(--lk-danger-soft);border:1px solid var(--lk-danger);color:var(--lk-danger-text);font-size:0.78rem;font-weight:600;"
-                                >
-                                    Unggahan file gagal. Periksa koneksi jaringan atau batas ukuran upload server (maks 100 MB), lalu coba lagi.
-                                </div>
-
-                                @if ($releaseFile)
-                                    <div x-show="!uploading && !uploadError" style="margin-top:0.25rem;">
-                                        <span class="lk-dm-badge lk-dm-badge-success">
-                                            ✓ File siap disimpan: {{ $releaseFile->getClientOriginalName() }}
-                                        </span>
-                                    </div>
-                                @endif
-                            </label>
-                            <label class="lk-dm-field">
-                                <span>Nomor Versi</span>
-                                <input type="text" wire:model="releaseVersion" placeholder="contoh: 1.0.0" class="lk-dm-input" />
-                                @error('releaseVersion') <span class="lk-dm-err">{{ $message }}</span> @enderror
-                            </label>
-                        </div>
-
-                        <label class="lk-dm-field">
-                            <span>Catatan Rilis / Changelog (Opsional)</span>
-                            <textarea wire:model="releaseChangelog" rows="2" placeholder="Perubahan pada rilis ini..." class="lk-dm-textarea"></textarea>
-                            @error('releaseChangelog') <span class="lk-dm-err">{{ $message }}</span> @enderror
-                        </label>
-
-                        <div>
-                            <button
-                                type="submit"
-                                class="lk-dm-btn lk-dm-btn-primary"
-                                x-bind:disabled="uploading"
-                                wire:loading.attr="disabled"
-                                wire:target="releaseFile,uploadRelease"
-                            >
-                                <span x-show="!uploading" wire:loading.remove wire:target="releaseFile,uploadRelease">Unggah Rilis .exe</span>
-                                <span x-show="uploading" x-cloak>Mengunggah...</span>
-                                <span x-show="!uploading" wire:loading wire:target="releaseFile,uploadRelease">Mengunggah...</span>
-                            </button>
-                        </div>
-                    </form>
+                    <div style="padding:0.75rem 0.9rem;border-radius:0.6rem;background:var(--lk-surface-alt);border:1px solid var(--lk-border);font-size:0.83rem;line-height:1.5;">
+                        <strong>Unggah Rilis Khusus via REST API v1:</strong>
+                        Unggah binary <code>LATEKAJE-Agent.exe</code> dari browser dinonaktifkan demi keandalan &amp; keamanan file besar.
+                        Gunakan endpoint <code class="lk-dm-code">POST /api/v1/agent/releases</code> dengan Sanctum Bearer token ber-scope <code class="lk-dm-code">releases:upload</code>
+                        (hapus rilis via API: <code class="lk-dm-code">DELETE /api/v1/agent/releases/current</code>).
+                    </div>
                 </div>
 
                 {{-- Blok 3: Pengaturan Global Agent (Khusus Superadmin & KKK) --}}
@@ -1241,6 +1273,188 @@
     @endif
 
     {{-- ============================================================= --}}
+    {{-- MODAL: KUNCI LAYAR SEMENTARA PER-PC                           --}}
+    {{-- ============================================================= --}}
+    @if ($showLockModal)
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeLockModal">
+            <div class="lk-dm-modal" style="max-width:540px;">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">🔒 Kunci Layar Sementara — {{ $lockClientLabel }}</h3>
+                        <p class="lk-dm-sub">Mengunci layar PC tanpa logout sesi aktif pengguna. Otomatis terbuka saat durasi berakhir atau dibuka manual.</p>
+                    </div>
+                    <button type="button" wire:click="closeLockModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="saveDeviceLock" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <label class="lk-dm-field">
+                        <span>Pesan Layar Kunci (Opsional, maks 200 karakter)</span>
+                        <textarea
+                            wire:model="lockMessage"
+                            rows="3"
+                            maxlength="200"
+                            placeholder="Perhatikan penjelasan di depan — sesi Anda tetap aktif."
+                            class="lk-dm-textarea"
+                        ></textarea>
+                        @error('lockMessage') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </label>
+
+                    <div class="lk-dm-field">
+                        <span>Durasi Kunci Layar</span>
+                        <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.35rem;">
+                            <button type="button" wire:click="setLockDuration(15)" class="lk-dm-btn lk-dm-btn-sm {{ $lockDurationMinutes === 15 ? 'lk-dm-btn-primary' : '' }}">15 mnt</button>
+                            <button type="button" wire:click="setLockDuration(30)" class="lk-dm-btn lk-dm-btn-sm {{ $lockDurationMinutes === 30 ? 'lk-dm-btn-primary' : '' }}">30 mnt</button>
+                            <button type="button" wire:click="setLockDuration(60)" class="lk-dm-btn lk-dm-btn-sm {{ $lockDurationMinutes === 60 ? 'lk-dm-btn-primary' : '' }}">60 mnt</button>
+                            <button type="button" wire:click="setLockDuration(240)" class="lk-dm-btn lk-dm-btn-sm {{ $lockDurationMinutes === 240 ? 'lk-dm-btn-primary' : '' }}">240 mnt / Sampai Dicabut</button>
+                        </div>
+                        <input type="number" wire:model="lockDurationMinutes" min="1" max="1440" class="lk-dm-input" />
+                        @error('lockDurationMinutes') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+                        <button type="button" wire:click="closeLockModal" class="lk-dm-btn">Batal</button>
+                        <button type="submit" class="lk-dm-btn lk-dm-btn-primary">🔒 Kunci Layar Sekarang</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
+    {{-- MODAL: KUNCI LAYAR SEMENTARA PER-RUANGAN                      --}}
+    {{-- ============================================================= --}}
+    @if ($showRoomLockModal)
+        @php
+            $selectedRoomLockCount = $roomLockLocationId !== ''
+                ? ($roomActiveCounts[(int) $roomLockLocationId] ?? 0)
+                : null;
+        @endphp
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeRoomLockModal">
+            <div class="lk-dm-modal" style="max-width:580px;">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">🔒 Kunci Layar Sementara Ruangan</h3>
+                        <p class="lk-dm-sub">Kunci atau buka kunci seluruh layar PC aktif di 1 ruangan secara bersamaan tanpa memutus sesi pengguna.</p>
+                    </div>
+                    <button type="button" wire:click="closeRoomLockModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="saveRoomLock" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <label class="lk-dm-field">
+                        <span>Ruangan *</span>
+                        <select wire:model.live="roomLockLocationId" class="lk-dm-select">
+                            <option value="">-- Pilih Ruangan --</option>
+                            @foreach ($locations as $loc)
+                                <option value="{{ $loc->id }}">
+                                    {{ $loc->label }} ({{ $roomActiveCounts[$loc->id] ?? 0 }} PC aktif)
+                                </option>
+                            @endforeach
+                        </select>
+                        @if ($selectedRoomLockCount !== null)
+                            <span class="lk-dm-sub" style="margin:0;">Target: <strong>{{ $selectedRoomLockCount }} PC aktif</strong> di ruangan ini.</span>
+                        @endif
+                        @error('roomLockLocationId') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </label>
+
+                    <label class="lk-dm-field">
+                        <span>Pesan Layar Kunci (Opsional, maks 200 karakter)</span>
+                        <textarea
+                            wire:model="roomLockMessage"
+                            rows="3"
+                            maxlength="200"
+                            placeholder="Perhatikan penjelasan di depan — sesi Anda tetap aktif."
+                            class="lk-dm-textarea"
+                        ></textarea>
+                        @error('roomLockMessage') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </label>
+
+                    <div class="lk-dm-field">
+                        <span>Durasi Kunci Layar</span>
+                        <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.35rem;">
+                            <button type="button" wire:click="setRoomLockDuration(15)" class="lk-dm-btn lk-dm-btn-sm {{ $roomLockDurationMinutes === 15 ? 'lk-dm-btn-primary' : '' }}">15 mnt</button>
+                            <button type="button" wire:click="setRoomLockDuration(30)" class="lk-dm-btn lk-dm-btn-sm {{ $roomLockDurationMinutes === 30 ? 'lk-dm-btn-primary' : '' }}">30 mnt</button>
+                            <button type="button" wire:click="setRoomLockDuration(60)" class="lk-dm-btn lk-dm-btn-sm {{ $roomLockDurationMinutes === 60 ? 'lk-dm-btn-primary' : '' }}">60 mnt</button>
+                            <button type="button" wire:click="setRoomLockDuration(240)" class="lk-dm-btn lk-dm-btn-sm {{ $roomLockDurationMinutes === 240 ? 'lk-dm-btn-primary' : '' }}">240 mnt / Sampai Dicabut</button>
+                        </div>
+                        <input type="number" wire:model="roomLockDurationMinutes" min="1" max="1440" class="lk-dm-input" />
+                        @error('roomLockDurationMinutes') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;">
+                        <button
+                            type="button"
+                            wire:click="clearRoomLock"
+                            wire:confirm="Buka kunci layar untuk SEMUA PC aktif di ruangan terpilih?"
+                            class="lk-dm-btn"
+                        >
+                            🔓 Buka Kunci Ruangan
+                        </button>
+                        <div style="display:flex;gap:0.5rem;">
+                            <button type="button" wire:click="closeRoomLockModal" class="lk-dm-btn">Batal</button>
+                            <button type="submit" class="lk-dm-btn lk-dm-btn-primary">🔒 Kunci Semua PC Ruangan</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
+    {{-- MODAL: LOGOUT PAKSA PER-RUANGAN                               --}}
+    {{-- ============================================================= --}}
+    @if ($showRoomLogoutModal)
+        @php
+            $selectedRoomLogoutCount = $roomLogoutLocationId !== ''
+                ? ($roomActiveCounts[(int) $roomLogoutLocationId] ?? 0)
+                : null;
+        @endphp
+        <div class="lk-dm-modal-backdrop" wire:click.self="closeRoomLogoutModal">
+            <div class="lk-dm-modal" style="max-width:520px;">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">⏏ Logout Paksa Massal 1 Ruangan</h3>
+                        <p class="lk-dm-sub">Mengakhiri sesi aktif LATEKAJE-Agent secara paksa (kembali ke layar Check-In) dan mencabut Mode Khusus pada seluruh PC aktif di ruangan terpilih.</p>
+                    </div>
+                    <button type="button" wire:click="closeRoomLogoutModal" class="lk-dm-btn lk-dm-btn-sm">Tutup</button>
+                </div>
+
+                <form wire:submit="forceLogoutRoom" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    <label class="lk-dm-field">
+                        <span>Ruangan *</span>
+                        <select wire:model.live="roomLogoutLocationId" class="lk-dm-select">
+                            <option value="">-- Pilih Ruangan --</option>
+                            @foreach ($locations as $loc)
+                                <option value="{{ $loc->id }}">
+                                    {{ $loc->label }} ({{ $roomActiveCounts[$loc->id] ?? 0 }} PC aktif)
+                                </option>
+                            @endforeach
+                        </select>
+                        @if ($selectedRoomLogoutCount !== null)
+                            <span class="lk-dm-sub" style="margin:0;">Target: <strong>{{ $selectedRoomLogoutCount }} PC aktif</strong> di ruangan ini.</span>
+                        @endif
+                        @error('roomLogoutLocationId') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                    </label>
+
+                    <div style="padding:0.65rem 0.85rem;border-radius:0.55rem;background:var(--lk-danger-soft);border:1px solid var(--lk-danger);color:var(--lk-danger-text);font-size:0.8rem;">
+                        Sesi PC yang sedang <strong>offline (&gt;60 detik)</strong> akan langsung ditutup di database dengan status <strong>Logout Paksa</strong>. PC yang online akan segera kembali ke layar Check-In.
+                    </div>
+
+                    <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+                        <button type="button" wire:click="closeRoomLogoutModal" class="lk-dm-btn">Batal</button>
+                        <button
+                            type="submit"
+                            wire:confirm="Kirim perintah Logout Paksa ke SEMUA PC aktif di ruangan terpilih?"
+                            class="lk-dm-btn lk-dm-btn-danger"
+                        >
+                            ⏏ Logout Paksa Semua PC Ruangan
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- ============================================================= --}}
     {{-- MODAL: DETAIL SESI PEMAKAIAN                                  --}}
     {{-- ============================================================= --}}
     @if ($detailSession)
@@ -1276,7 +1490,7 @@
                     <div>
                         <div class="lk-dm-sub">Durasi &amp; Level</div>
                         <strong>{{ $detailSession->duration_minutes }} menit (Lv {{ $detailSession->tracking_level }})</strong>
-                        <div class="lk-dm-sub">Sumber: {{ $detailSession->sync_source }} · Alasan: {{ $detailSession->end_reason === \App\Models\DeviceUsageSession::END_REASON_UNLOCK_EXPIRED ? 'Mode Khusus Selesai' : $detailSession->end_reason }}</div>
+                        <div class="lk-dm-sub">Sumber: {{ $detailSession->sync_source }} · Alasan: {{ match ($detailSession->end_reason) { \App\Models\DeviceUsageSession::END_REASON_UNLOCK_EXPIRED => 'Mode Khusus Selesai', \App\Models\DeviceUsageSession::END_REASON_FORCE_LOGOUT => 'Logout Paksa', default => $detailSession->end_reason } }}</div>
                     </div>
                 </div>
 

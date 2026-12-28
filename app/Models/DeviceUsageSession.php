@@ -14,6 +14,7 @@ class DeviceUsageSession extends Model
     public const END_REASON_SLEEP = 'sleep';
     public const END_REASON_UNCLEAN_RECOVERY = 'unclean_recovery';
     public const END_REASON_UNLOCK_EXPIRED = 'unlock_expired';
+    public const END_REASON_FORCE_LOGOUT = 'force_logout';
 
     public const END_REASONS = [
         self::END_REASON_ACTIVE,
@@ -23,6 +24,7 @@ class DeviceUsageSession extends Model
         self::END_REASON_SLEEP,
         self::END_REASON_UNCLEAN_RECOVERY,
         self::END_REASON_UNLOCK_EXPIRED,
+        self::END_REASON_FORCE_LOGOUT,
     ];
 
     public const SYNC_SOURCE_ONLINE = 'online';

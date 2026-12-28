@@ -112,6 +112,28 @@ Buka dashboard NPM (`https://<DOMAIN_NPM_ANDA>/`) → **Hosts → Proxy Hosts �
 - **Block Common Exploits**: ON
 - **Websockets Support**: ON
 - Tab **SSL**: Request a new SSL Certificate (Let's Encrypt) → aktifkan **Force SSL** & **HTTP/2 Support**.
+- Tab **Custom Locations** (untuk Laravel Reverb WebSocket `smk-latekaje-reverb`):
+  - **Define Location**: `/app`
+  - **Scheme**: `http`
+  - **Forward Hostname / IP**: `smk-latekaje-reverb`
+  - **Forward Port**: `8080`
+  - Klik ikon gear (*Advanced*) pada Custom Location `/app`, lalu tambahkan:
+    ```nginx
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "Upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 60s;
+    ```
+  - Pastikan container `smk-latekaje-reverb` dijalankan setelah mengisi `REVERB_APP_*` di `./src/.env`:
+    ```bash
+    cd /home/eskasongo/docker/smk-latekaje-web
+    cp src/deploy/docker-eskasongo/docker-compose.yml ./docker-compose.yml
+    docker compose up -d
+    docker ps --filter name=smk-latekaje
+    ```
 
 ---
 

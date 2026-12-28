@@ -176,13 +176,13 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertNull($client1->hardware_alert);
         $this->assertEquals(8, $client1->hardware_baseline['ram_gb'] ?? null);
 
-        // 2. Toolman (staff) DITOLAK 403 pada aksi sensitif (settings, upload, rotate, delete)
+        // 2. Toolman (staff) DITOLAK 403 pada aksi sensitif (settings, delete release, rotate, delete pairing)
         Livewire::test(DeviceMonitor::class)
             ->call('saveGlobalSettings')
             ->assertForbidden();
 
         Livewire::test(DeviceMonitor::class)
-            ->call('uploadRelease')
+            ->call('deleteRelease')
             ->assertForbidden();
 
         Livewire::test(DeviceMonitor::class)
@@ -1184,5 +1184,44 @@ class DeviceMonitorUiTest extends TestCase
             $this->actingAs($deniedUser);
             Livewire::test(DeviceMonitor::class)->assertForbidden();
         }
+    }
+
+    public function test_release_upload_is_api_only_in_tab3_and_delete_release_remains_functional(): void
+    {
+        $admin = $this->makeUser('admin');
+        $staff = $this->makeUser('staff');
+
+        $version = '1.9.9-apionly'.random_int(10, 99);
+        $validBinary = "\x4D\x5A\x90\x00API_ONLY_RELEASE_TEST";
+        $validExe = UploadedFile::fake()->createWithContent('LATEKAJE-Agent.exe', $validBinary);
+        $release = DeviceAgentReleaseService::storeRelease($validExe, $version, 'Rilis uji API-only', $admin);
+        $this->createdReleasePaths[] = $release['relative_path'];
+
+        // Tab 3 untuk KKK (admin): tidak menampilkan form upload / releaseFile / wire:submit="uploadRelease"
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SETTINGS)
+            ->assertDontSee('wire:submit="uploadRelease"', false)
+            ->assertDontSee('releaseFile', false)
+            ->assertSee('POST /api/v1/agent/releases', false)
+            ->assertSee('releases:upload', false)
+            ->assertSee('Hapus Rilis Aktif');
+
+        // Toolman (staff) tetap ditolak 403 memanggil deleteRelease
+        $this->actingAs($staff);
+        Livewire::test(DeviceMonitor::class)
+            ->call('deleteRelease')
+            ->assertForbidden();
+
+        $this->assertNotNull(DeviceAgentReleaseService::currentRelease());
+
+        // KKK (admin) dapat menghapus rilis aktif via tombol deleteRelease
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('deleteRelease')
+            ->assertHasNoErrors();
+
+        $this->assertNull(DeviceAgentReleaseService::currentRelease());
+        $this->assertFalse(Storage::disk('local')->exists($release['relative_path']));
     }
 }

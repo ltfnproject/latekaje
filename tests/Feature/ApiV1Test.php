@@ -537,6 +537,32 @@ class ApiV1Test extends TestCase
             ->assertOk()
             ->assertJsonPath('release.version', $ver)
             ->assertJsonPath('release.sha256', $uploadResp->json('release.sha256'));
+
+        // 7. DELETE /api/v1/agent/releases/current: ditolak 403 tanpa scope releases:upload
+        $this->resetAuthGuards();
+        $readOnlyDeviceToken = $this->tokenFor($admin, ['devices:read']);
+        $this->withToken($readOnlyDeviceToken)
+            ->deleteJson('/api/v1/agent/releases/current')
+            ->assertForbidden();
+
+        // 8. DELETE /api/v1/agent/releases/current: sukses 200 dengan scope releases:upload
+        $this->resetAuthGuards();
+        $this->withToken($token)
+            ->deleteJson('/api/v1/agent/releases/current')
+            ->assertOk()
+            ->assertJsonPath('deleted', true)
+            ->assertJsonStructure(['deleted', 'message']);
+
+        $this->withToken($token)
+            ->getJson('/api/v1/agent/releases/current')
+            ->assertOk()
+            ->assertJsonPath('release', null);
+
+        // Hapus kedua kali saat sudah kosong -> 200 dengan deleted: false
+        $this->withToken($token)
+            ->deleteJson('/api/v1/agent/releases/current')
+            ->assertOk()
+            ->assertJsonPath('deleted', false);
     }
 
     public function test_manage_api_tokens_rbac_blocks_non_admins(): void

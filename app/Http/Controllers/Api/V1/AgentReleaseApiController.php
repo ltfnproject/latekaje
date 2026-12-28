@@ -71,4 +71,20 @@ class AgentReleaseApiController extends Controller
             ],
         ], 201);
     }
+
+    public function destroy(Request $request): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'releases:upload')) {
+            return $denied;
+        }
+
+        $deleted = DeviceAgentReleaseService::deleteRelease($request->user());
+
+        return response()->json([
+            'deleted' => $deleted,
+            'message' => $deleted
+                ? 'Rilis LATEKAJE-Agent.exe aktif berhasil dihapus.'
+                : 'Tidak ada rilis aktif untuk dihapus.',
+        ]);
+    }
 }
