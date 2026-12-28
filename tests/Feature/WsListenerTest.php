@@ -51,6 +51,7 @@ class WsListenerTest extends TestCase
         $res->assertSee('latekaje-lab', false);
         $res->assertSee('/js/vendor/pusher.min.js', false);
         $res->assertSee('/js/vendor/laravel-echo.iife.js', false);
+        $res->assertSee('window.Echo = echo;', false);
         $res->assertDontSee('cdn.jsdelivr.net', false);
     }
 

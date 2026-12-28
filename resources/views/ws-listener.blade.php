@@ -17,11 +17,22 @@
     var CSRF_TOKEN = @json(csrf_token());
     var booted = false;
 
+    function clearBrokenEchoGlobal() {
+        if (window.Echo && typeof window.Echo.private !== 'function') {
+            try {
+                window.Echo = undefined;
+            } catch (e) {}
+        }
+    }
+
     function boot() {
         if (booted) return;
-        if (!KEY) return;
+        if (!KEY) {
+            clearBrokenEchoGlobal();
+            return;
+        }
         if (!window.Pusher || !window.Echo) {
-            setTimeout(boot, 500);
+            clearBrokenEchoGlobal();
             return;
         }
         booted = true;
@@ -33,23 +44,38 @@
             var wsHost = PUBLIC_HOST || window.location.hostname;
             var wsPort = PUBLIC_PORT || (isHttps ? 443 : 80);
 
-            var EchoCtor = (window.Echo && window.Echo.default) ? window.Echo.default : window.Echo;
-            var echo = new EchoCtor({
-                broadcaster: 'reverb',
-                key: KEY,
-                wsHost: wsHost,
-                wsPort: wsPort,
-                wssPort: wsPort,
-                forceTLS: isHttps,
-                enabledTransports: ['ws', 'wss'],
-                authEndpoint: '/broadcasting/auth',
-                auth: {
-                    headers: {
-                        'X-CSRF-TOKEN': CSRF_TOKEN,
-                        'X-Requested-With': 'XMLHttpRequest',
+            var echo = null;
+            if (typeof window.Echo.private === 'function') {
+                echo = window.Echo;
+            } else {
+                var EchoCtor = (window.Echo && window.Echo.default) ? window.Echo.default : window.Echo;
+                if (typeof EchoCtor !== 'function') {
+                    clearBrokenEchoGlobal();
+                    return;
+                }
+
+                echo = new EchoCtor({
+                    broadcaster: 'reverb',
+                    key: KEY,
+                    wsHost: wsHost,
+                    wsPort: wsPort,
+                    wssPort: wsPort,
+                    forceTLS: isHttps,
+                    enabledTransports: ['ws', 'wss'],
+                    authEndpoint: '/broadcasting/auth',
+                    auth: {
+                        headers: {
+                            'X-CSRF-TOKEN': CSRF_TOKEN,
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
                     },
-                },
-            });
+                });
+                window.Echo = echo;
+            }
+
+            try {
+                window.dispatchEvent(new Event('EchoLoaded'));
+            } catch (err) {}
 
             echo.channel('latekaje-lab').listen('.loan.activity', function (e) {
                 try {
@@ -90,7 +116,9 @@
                     }, 800);
                 });
             }
-        } catch (err) {}
+        } catch (err) {
+            clearBrokenEchoGlobal();
+        }
     }
 
     function toast(msg) {
@@ -108,8 +136,9 @@
         setTimeout(function () { el.remove(); }, 6000);
     }
 
-    if (document.readyState === 'complete') boot();
-    else window.addEventListener('load', boot);
+    // Jalankan sinkron segera setelah laravel-echo.iife.js dimuat agar window.Echo
+    // sudah berupa instance (memiliki .private()) sebelum Filament/Livewire boot.
+    boot();
 })();
 </script>
 @endif
