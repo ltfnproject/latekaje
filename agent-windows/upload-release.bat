@@ -5,6 +5,7 @@ title Upload Rilis LATEKAJE-Agent ke Server (API v1)
 cd /d "%~dp0"
 
 set "BASE_URL=https://inv.tjkt.smkw9jepara.sch.id/api/v1"
+if not "!LATEKAJE_API_BASE_URL!"=="" set "BASE_URL=!LATEKAJE_API_BASE_URL!"
 set "EXE_PATH=dist\LATEKAJE-Agent.exe"
 set "DEFAULT_VER=1.4.0"
 set "DEFAULT_CHANGELOG=Smart Live Auto-Update saat idle/layar check-in, validasi SHA-256 online di apply-update.ps1, deteksi rilis <=10 detik via poll, dan menu tray Pasang Update Sekarang."
@@ -36,7 +37,13 @@ if "!LK_LOG!"=="" set "LK_LOG=%DEFAULT_CHANGELOG%"
 
 echo.
 set "LK_TOKEN="
-set /p "LK_TOKEN=Tempel API Token (/admin/api-tokens) lalu ENTER: "
+if not "!LATEKAJE_API_TOKEN!"=="" (
+    echo [INFO] Terdeteksi LATEKAJE_API_TOKEN tersimpan di Windows Environment.
+    set /p "LK_TOKEN=Tekan ENTER untuk pakai token tersimpan, atau tempel token lain: "
+    if "!LK_TOKEN!"=="" set "LK_TOKEN=!LATEKAJE_API_TOKEN!"
+) else (
+    set /p "LK_TOKEN=Tempel API Token (/admin/api-tokens) lalu ENTER: "
+)
 if "!LK_TOKEN!"=="" (
     echo [ERROR] Token kosong. Dibatalkan.
     echo.
