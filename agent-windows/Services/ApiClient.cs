@@ -13,7 +13,7 @@ namespace LatekajeAgent.Services
 {
     public sealed class ApiClient : IDisposable
     {
-        public const string AgentVersion = "1.2.0";
+        public const string AgentVersion = "1.3.0";
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -54,6 +54,107 @@ namespace LatekajeAgent.Services
             string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             return JsonSerializer.Deserialize<BootstrapResponse>(body, JsonOptions)
                 ?? throw new InvalidOperationException("Respons bootstrap kosong.");
+        }
+
+        public async Task<PollResponse> PollPolicyAsync(CancellationToken ct = default)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
+
+            using var resp = await _http.GetAsync($"{_baseUrl}/api/device/poll", timeoutCts.Token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            return JsonSerializer.Deserialize<PollResponse>(body, JsonOptions)
+                ?? throw new InvalidOperationException("Respons poll kosong.");
+        }
+
+        public async Task<VerifyLoginAttemptResult> VerifyLoginAsync(
+            string identifier,
+            string password,
+            CancellationToken ct = default)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+            try
+            {
+                string json = JsonSerializer.Serialize(new VerifyLoginRequest
+                {
+                    Identifier = identifier,
+                    Password = password,
+                }, JsonOptions);
+
+                using var content = new StringContent(json, Encoding.UTF8, "application/json");
+                using var resp = await _http.PostAsync($"{_baseUrl}/api/device/verify-login", content, timeoutCts.Token).ConfigureAwait(false);
+                string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+
+                VerifyLoginResponse? parsed = null;
+                try
+                {
+                    parsed = JsonSerializer.Deserialize<VerifyLoginResponse>(body, JsonOptions);
+                }
+                catch
+                {
+                    // Ignore malformed JSON on error response
+                }
+
+                if (resp.IsSuccessStatusCode && parsed != null && parsed.Ok && parsed.Member != null)
+                {
+                    return new VerifyLoginAttemptResult
+                    {
+                        Success = true,
+                        NetworkUnavailable = false,
+                        Member = parsed.Member,
+                    };
+                }
+
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    return new VerifyLoginAttemptResult
+                    {
+                        Success = false,
+                        NetworkUnavailable = false,
+                        ErrorMessage = "Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.",
+                    };
+                }
+
+                if ((int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500)
+                {
+                    return new VerifyLoginAttemptResult
+                    {
+                        Success = false,
+                        NetworkUnavailable = false,
+                        ErrorMessage = !string.IsNullOrWhiteSpace(parsed?.Message)
+                            ? parsed.Message
+                            : "NIS / Username atau password tidak sesuai.",
+                    };
+                }
+
+                return new VerifyLoginAttemptResult
+                {
+                    Success = false,
+                    NetworkUnavailable = true,
+                    ErrorMessage = $"Server mengembalikan status HTTP {(int)resp.StatusCode}.",
+                };
+            }
+            catch (HttpRequestException ex)
+            {
+                return new VerifyLoginAttemptResult
+                {
+                    Success = false,
+                    NetworkUnavailable = true,
+                    ErrorMessage = ex.Message,
+                };
+            }
+            catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                return new VerifyLoginAttemptResult
+                {
+                    Success = false,
+                    NetworkUnavailable = true,
+                    ErrorMessage = ex.Message,
+                };
+            }
         }
 
         public async Task<(bool NotModified, DirectoryResponse? Data, string? ETag)> GetDirectoryAsync(

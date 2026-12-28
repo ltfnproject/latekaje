@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS directory_cache (
     name TEXT,
     group_name TEXT,
     member_type TEXT,
-    verify_hash TEXT
+    verify_hash TEXT,
+    password_fallback_hash TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -173,17 +174,24 @@ CREATE TABLE IF NOT EXISTS damage_queue (
         private static void EnsureDirectoryUsernameColumn(SqliteConnection conn)
         {
             bool hasUsername = false;
+            bool hasPasswordFallbackHash = false;
             using (var pragmaCmd = conn.CreateCommand())
             {
                 pragmaCmd.CommandText = "PRAGMA table_info(directory_cache);";
                 using var reader = pragmaCmd.ExecuteReader();
                 while (reader.Read())
                 {
-                    if (!reader.IsDBNull(1) &&
-                        string.Equals(reader.GetString(1), "username", StringComparison.OrdinalIgnoreCase))
+                    if (!reader.IsDBNull(1))
                     {
-                        hasUsername = true;
-                        break;
+                        string colName = reader.GetString(1);
+                        if (string.Equals(colName, "username", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasUsername = true;
+                        }
+                        else if (string.Equals(colName, "password_fallback_hash", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasPasswordFallbackHash = true;
+                        }
                     }
                 }
             }
@@ -192,6 +200,13 @@ CREATE TABLE IF NOT EXISTS damage_queue (
             {
                 using var alterCmd = conn.CreateCommand();
                 alterCmd.CommandText = "ALTER TABLE directory_cache ADD COLUMN username TEXT;";
+                alterCmd.ExecuteNonQuery();
+            }
+
+            if (!hasPasswordFallbackHash)
+            {
+                using var alterCmd = conn.CreateCommand();
+                alterCmd.CommandText = "ALTER TABLE directory_cache ADD COLUMN password_fallback_hash TEXT;";
                 alterCmd.ExecuteNonQuery();
             }
 
@@ -312,14 +327,15 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
                 {
                     insCmd.Transaction = tx;
                     insCmd.CommandText = @"
-INSERT INTO directory_cache (code, username, name, group_name, member_type, verify_hash)
-VALUES ($code, $username, $name, $group_name, $member_type, $verify_hash)
+INSERT INTO directory_cache (code, username, name, group_name, member_type, verify_hash, password_fallback_hash)
+VALUES ($code, $username, $name, $group_name, $member_type, $verify_hash, $password_fallback_hash)
 ON CONFLICT(code) DO UPDATE SET
     username = excluded.username,
     name = excluded.name,
     group_name = excluded.group_name,
     member_type = excluded.member_type,
-    verify_hash = excluded.verify_hash;";
+    verify_hash = excluded.verify_hash,
+    password_fallback_hash = excluded.password_fallback_hash;";
 
                     var pCode = insCmd.Parameters.Add("$code", SqliteType.Text);
                     var pUsername = insCmd.Parameters.Add("$username", SqliteType.Text);
@@ -327,6 +343,7 @@ ON CONFLICT(code) DO UPDATE SET
                     var pGroup = insCmd.Parameters.Add("$group_name", SqliteType.Text);
                     var pType = insCmd.Parameters.Add("$member_type", SqliteType.Text);
                     var pHash = insCmd.Parameters.Add("$verify_hash", SqliteType.Text);
+                    var pFallbackHash = insCmd.Parameters.Add("$password_fallback_hash", SqliteType.Text);
 
                     foreach (var m in members)
                     {
@@ -345,6 +362,7 @@ ON CONFLICT(code) DO UPDATE SET
                         pGroup.Value = (object?)m.GroupName ?? DBNull.Value;
                         pType.Value = (object?)m.MemberType ?? DBNull.Value;
                         pHash.Value = (object?)m.VerifyHash ?? DBNull.Value;
+                        pFallbackHash.Value = (object?)m.PasswordFallbackHash ?? DBNull.Value;
                         insCmd.ExecuteNonQuery();
                     }
                 }
@@ -380,7 +398,7 @@ ON CONFLICT(code) DO UPDATE SET
                 using var conn = OpenConnection();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-SELECT code, username, name, group_name, member_type, verify_hash
+SELECT code, username, name, group_name, member_type, verify_hash, password_fallback_hash
 FROM directory_cache
 WHERE lower(code) = $id
    OR (username IS NOT NULL AND username <> '' AND lower(username) = $id)
@@ -399,6 +417,7 @@ LIMIT 1;";
                         GroupName = reader.IsDBNull(3) ? null : reader.GetString(3),
                         MemberType = reader.IsDBNull(4) ? null : reader.GetString(4),
                         VerifyHash = reader.IsDBNull(5) ? null : reader.GetString(5),
+                        PasswordFallbackHash = reader.IsDBNull(6) ? null : reader.GetString(6),
                     };
                 }
             }

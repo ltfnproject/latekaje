@@ -74,6 +74,12 @@ namespace LatekajeAgent.Models
         [JsonPropertyName("tracking_level")]
         public int TrackingLevel { get; set; } = 2;
 
+        [JsonPropertyName("auth_mode")]
+        public string AuthMode { get; set; } = "nis_only";
+
+        [JsonPropertyName("policy_hash")]
+        public string? PolicyHash { get; set; }
+
         [JsonPropertyName("require_ddmm")]
         public bool RequireDdmm { get; set; }
 
@@ -91,6 +97,67 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("unlock")]
         public AgentUnlockPolicy? Unlock { get; set; }
+
+        public bool IsPasswordMode()
+        {
+            return string.Equals(AuthMode, "password", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public sealed class PollResponse
+    {
+        [JsonPropertyName("policy_hash")]
+        public string? PolicyHash { get; set; }
+
+        [JsonPropertyName("auth_mode")]
+        public string AuthMode { get; set; } = "nis_only";
+
+        [JsonPropertyName("tracking_level")]
+        public int TrackingLevel { get; set; } = 2;
+
+        [JsonPropertyName("require_ddmm")]
+        public bool RequireDdmm { get; set; }
+
+        [JsonPropertyName("popup_required")]
+        public bool PopupRequired { get; set; } = true;
+
+        [JsonPropertyName("sync_interval_sec")]
+        public int SyncIntervalSec { get; set; } = 180;
+
+        [JsonPropertyName("unlock")]
+        public AgentUnlockPolicy? Unlock { get; set; }
+
+        [JsonPropertyName("server_time")]
+        public string? ServerTime { get; set; }
+    }
+
+    public sealed class VerifyLoginRequest
+    {
+        [JsonPropertyName("identifier")]
+        public string Identifier { get; set; } = string.Empty;
+
+        [JsonPropertyName("password")]
+        public string Password { get; set; } = string.Empty;
+    }
+
+    public sealed class VerifyLoginResponse
+    {
+        [JsonPropertyName("ok")]
+        public bool Ok { get; set; }
+
+        [JsonPropertyName("message")]
+        public string? Message { get; set; }
+
+        [JsonPropertyName("member")]
+        public DirectoryMember? Member { get; set; }
+    }
+
+    public sealed class VerifyLoginAttemptResult
+    {
+        public bool Success { get; set; }
+        public bool NetworkUnavailable { get; set; }
+        public string? ErrorMessage { get; set; }
+        public DirectoryMember? Member { get; set; }
     }
 
     public sealed class ReleaseInfo
@@ -145,6 +212,9 @@ namespace LatekajeAgent.Models
 
         [JsonPropertyName("verify_hash")]
         public string? VerifyHash { get; set; }
+
+        [JsonPropertyName("password_fallback_hash")]
+        public string? PasswordFallbackHash { get; set; }
 
         public override string ToString()
         {

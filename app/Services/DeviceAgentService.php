@@ -27,6 +27,7 @@ class DeviceAgentService
         AssetItem $item,
         ?int $trackingLevelOverride = null,
         ?bool $requireDdmmOverride = null,
+        ?string $authModeOverride = null,
     ): array {
         if ($item->isRetired()) {
             throw ValidationException::withMessages([
@@ -41,11 +42,15 @@ class DeviceAgentService
             );
         }
 
+        if ($authModeOverride !== null && ! in_array($authModeOverride, [DeviceClient::AUTH_MODE_NIS_ONLY, DeviceClient::AUTH_MODE_PASSWORD], true)) {
+            $authModeOverride = null;
+        }
+
         $plainToken = self::generatePlainToken();
         $tokenHash = hash('sha256', $plainToken);
         $salt = bin2hex(random_bytes(32));
 
-        $client = DB::transaction(function () use ($item, $tokenHash, $salt, $trackingLevelOverride, $requireDdmmOverride): DeviceClient {
+        $client = DB::transaction(function () use ($item, $tokenHash, $salt, $trackingLevelOverride, $requireDdmmOverride, $authModeOverride): DeviceClient {
             $existing = DeviceClient::query()->where('asset_item_id', $item->id)->first();
 
             if ($existing) {
@@ -54,6 +59,7 @@ class DeviceAgentService
                     'device_salt' => $salt,
                     'tracking_level_override' => $trackingLevelOverride,
                     'require_ddmm_override' => $requireDdmmOverride,
+                    'auth_mode_override' => $authModeOverride,
                     'is_active' => true,
                 ]);
                 $client = $existing->fresh();
@@ -65,6 +71,7 @@ class DeviceAgentService
                     'device_salt' => $salt,
                     'tracking_level_override' => $trackingLevelOverride,
                     'require_ddmm_override' => $requireDdmmOverride,
+                    'auth_mode_override' => $authModeOverride,
                     'is_active' => true,
                 ]);
             }
@@ -78,6 +85,7 @@ class DeviceAgentService
                     'client_uid' => $client->client_uid,
                     'tracking_level_override' => $trackingLevelOverride,
                     'require_ddmm_override' => $requireDdmmOverride,
+                    'auth_mode_override' => $authModeOverride,
                 ],
             );
 
@@ -151,6 +159,37 @@ class DeviceAgentService
         }
 
         return hash_hmac('sha256', $normalizedCode.':'.$ddmm, $deviceSalt);
+    }
+
+    /**
+     * Bangun HMAC-SHA256 verifikasi fallback offline 8 digit tanggal lahir (DDMMYYYY)
+     * tanpa pernah membocorkan birth_date plaintext atau bcrypt users.password.
+     */
+    public static function buildPasswordFallbackHash(
+        string $memberCode,
+        Carbon|\DateTimeInterface|string|null $birthDate,
+        string $deviceSalt,
+    ): ?string {
+        $normalizedCode = strtolower(trim($memberCode));
+        if ($normalizedCode === '' || $deviceSalt === '' || $birthDate === null) {
+            return null;
+        }
+
+        if ($birthDate instanceof \DateTimeInterface) {
+            $ddmmyyyy = $birthDate->format('dmY');
+        } else {
+            $raw = trim($birthDate);
+            if ($raw === '') {
+                return null;
+            }
+            try {
+                $ddmmyyyy = Carbon::parse($raw)->format('dmY');
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return hash_hmac('sha256', $normalizedCode.':'.$ddmmyyyy, $deviceSalt);
     }
 
     /**

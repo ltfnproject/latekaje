@@ -39,6 +39,7 @@ namespace LatekajeAgent
         private readonly SynchronizationContext _uiContext;
         private readonly System.Windows.Forms.Timer _heartbeatTimer;
         private readonly System.Windows.Forms.Timer _syncTimer;
+        private readonly System.Windows.Forms.Timer _policyPollTimer;
         private readonly System.Threading.Timer _activitySampleTimer;
         private readonly DeviceNotificationWindow _deviceWatcherWindow;
 
@@ -49,6 +50,7 @@ namespace LatekajeAgent
         private CheckInForm? _openCheckInForm;
         private bool _isUnlockSession;
         private bool _isShuttingDown;
+        private int _pollInProgress;
 
         private sealed class DeviceNotificationWindow : NativeWindow
         {
@@ -83,7 +85,7 @@ namespace LatekajeAgent
             _telemetry = new TelemetryCollector();
             _activityTracker = new ActivityTracker();
             _autoUpdater = new AutoUpdateService(_api, _db.DataDirectory);
-            _syncManager = new SyncManager(_db, _api, _telemetry, _autoUpdater);
+            _syncManager = new SyncManager(_config, _db, _api, _telemetry, _autoUpdater);
 
             _autoUpdater.UpdateStaged += OnUpdateStaged;
             _syncManager.PolicyAndDeviceUpdated += OnPolicyAndDeviceUpdated;
@@ -184,6 +186,35 @@ namespace LatekajeAgent
             };
             _syncTimer.Start();
 
+            // Near-realtime lightweight policy poll timer (10 detik, anti-stacking)
+            _policyPollTimer = new System.Windows.Forms.Timer
+            {
+                Interval = 10_000,
+            };
+            _policyPollTimer.Tick += (_, _) =>
+            {
+                if (_isShuttingDown || Interlocked.Exchange(ref _pollInProgress, 1) != 0)
+                {
+                    return;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _syncManager.PollPolicyLightweightAsync().ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _pollInProgress, 0);
+                    }
+                });
+            };
+            _policyPollTimer.Start();
+
             // System & network lifecycle events
             NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
             SystemEvents.SessionEnding += OnSessionEnding;
@@ -217,12 +248,14 @@ namespace LatekajeAgent
                     _syncTimer.Interval = newIntervalMs;
                 }
 
+                bool closedForUnlock = false;
                 bool unlockActive = _policy.Unlock?.IsCurrentlyActive() == true;
                 if (unlockActive)
                 {
                     if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
                     {
                         _openCheckInForm.CloseForUnlock();
+                        closedForUnlock = true;
                     }
 
                     if (_activeSession == null)
@@ -241,7 +274,10 @@ namespace LatekajeAgent
                 }
 
                 RefreshTrayUi();
-                _openCheckInForm?.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: false);
+                if (!closedForUnlock && _openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                {
+                    _openCheckInForm.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: false);
+                }
             }, null);
         }
 
@@ -314,8 +350,13 @@ namespace LatekajeAgent
             _notifyIcon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 60) + "..." : tooltip;
         }
 
-        private void ShowCheckInPopup()
+        private void ShowCheckInPopup(bool forceForSwitchUser = false)
         {
+            if (!forceForSwitchUser && (_policy.Unlock?.IsCurrentlyActive() == true || _activeSession != null))
+            {
+                return;
+            }
+
             if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
             {
                 _openCheckInForm.WindowState = _policy.PopupRequired
@@ -330,7 +371,12 @@ namespace LatekajeAgent
                 _device,
                 _policy,
                 _syncManager.IsOnline,
-                async () => await _syncManager.SyncNowAsync());
+                async () =>
+                {
+                    await _syncManager.PollPolicyLightweightAsync();
+                    await _syncManager.SyncNowAsync();
+                },
+                (identifier, password) => _syncManager.VerifyLoginAsync(identifier, password));
             _openCheckInForm = form;
             DialogResult dr = form.ShowDialog();
             _openCheckInForm = null;
@@ -501,7 +547,7 @@ namespace LatekajeAgent
                 EndActiveSession("switch_user", triggerSyncAsync: true);
             }
 
-            ShowCheckInPopup();
+            ShowCheckInPopup(forceForSwitchUser: true);
         }
 
         private void OnEndSessionClicked()
@@ -520,7 +566,7 @@ namespace LatekajeAgent
                 $"Terima kasih, {name}. Sesi penggunaan telah dicatat.",
                 ToolTipIcon.Info);
 
-            ShowCheckInPopup();
+            ShowCheckInPopup(forceForSwitchUser: true);
         }
 
         private void OnReportDamageClicked()
@@ -655,6 +701,8 @@ namespace LatekajeAgent
                 _heartbeatTimer.Dispose();
                 _syncTimer.Stop();
                 _syncTimer.Dispose();
+                _policyPollTimer.Stop();
+                _policyPollTimer.Dispose();
                 _deviceWatcherWindow.DestroyHandle();
 
                 _notifyIcon.Visible = false;

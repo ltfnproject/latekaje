@@ -41,6 +41,40 @@ namespace LatekajeAgent.Services
         }
 
         /// <summary>
+        /// Verifikasi fallback offline 8 digit tanggal lahir (DDMMYYYY) dengan HMAC-SHA256(strtolower(code) + ":" + ddmmyyyy, device_salt).
+        /// </summary>
+        public static bool VerifyPasswordFallbackOffline(
+            string memberCode,
+            string ddmmyyyy,
+            string? deviceSalt,
+            string? expectedFallbackHash)
+        {
+            if (string.IsNullOrWhiteSpace(memberCode) ||
+                string.IsNullOrWhiteSpace(ddmmyyyy) ||
+                string.IsNullOrWhiteSpace(deviceSalt) ||
+                string.IsNullOrWhiteSpace(expectedFallbackHash))
+            {
+                return false;
+            }
+
+            string normalizedCode = memberCode.Trim().ToLowerInvariant();
+            string cleanInput = ddmmyyyy.Trim();
+            if (cleanInput.Length != 8)
+            {
+                return false;
+            }
+
+            byte[] keyBytes = Encoding.UTF8.GetBytes(deviceSalt);
+            byte[] dataBytes = Encoding.UTF8.GetBytes($"{normalizedCode}:{cleanInput}");
+
+            using var hmac = new HMACSHA256(keyBytes);
+            byte[] computed = hmac.ComputeHash(dataBytes);
+            string computedHex = Convert.ToHexString(computed).ToLowerInvariant();
+
+            return FixedTimeEqualsHex(computedHex, expectedFallbackHash.Trim().ToLowerInvariant());
+        }
+
+        /// <summary>
         /// Verifikasi PIN Mode Teknisi dengan SHA-256(pin) (lowercase hex).
         /// </summary>
         public static bool VerifyTechnicianPin(string pin, string? expectedHash)

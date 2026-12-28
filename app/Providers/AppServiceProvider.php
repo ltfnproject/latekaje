@@ -66,6 +66,12 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($deviceClient?->id ?? $request->ip());
         });
 
+        RateLimiter::for('device-login', function (Request $request) {
+            $deviceClient = $request->attributes->get('device_client');
+
+            return Limit::perMinute(20)->by($deviceClient?->id ?? $request->ip());
+        });
+
         // 🟢 Paksa semua asset, link, dan request AJAX (Livewire) menggunakan HTTPS di server
         if (config('app.env') === 'production' || app()->environment('production')) {
             URL::forceScheme('https');

@@ -226,6 +226,7 @@
                                         $isInUse = in_array((int) $dc->id, $activeClientIds, true);
                                         $effLevel = $dc->effectiveTrackingLevel();
                                         $effDdmm = $dc->effectiveRequireDdmm();
+                                        $effAuthMode = $dc->effectiveAuthMode();
                                     @endphp
                                     <tr>
                                         <td>
@@ -283,9 +284,14 @@
                                                 <span class="lk-dm-badge lk-dm-badge-info">
                                                     Lv {{ $effLevel }}{{ $dc->tracking_level_override !== null ? ' (Override)' : '' }}
                                                 </span>
-                                                <span class="lk-dm-badge {{ $effDdmm ? 'lk-dm-badge-amber' : 'lk-dm-badge-muted' }}">
-                                                    DDMM {{ $effDdmm ? 'ON' : 'OFF' }}
+                                                <span class="lk-dm-badge {{ $effAuthMode === \App\Models\DeviceClient::AUTH_MODE_PASSWORD ? 'lk-dm-badge-amber' : 'lk-dm-badge-success' }}">
+                                                    {{ $effAuthMode === \App\Models\DeviceClient::AUTH_MODE_PASSWORD ? '🔐 Mode Aman' : '⚡ Mode Cepat' }}{{ $dc->auth_mode_override !== null ? ' (Override)' : '' }}
                                                 </span>
+                                                @if ($effDdmm)
+                                                    <span class="lk-dm-badge lk-dm-badge-muted">
+                                                        DDMM Legacy
+                                                    </span>
+                                                @endif
                                             </div>
                                         </td>
                                         <td>
@@ -728,6 +734,16 @@
                             </label>
 
                             <label class="lk-dm-field">
+                                <span>Mode Login Agent</span>
+                                <select wire:model="settingAuthMode" class="lk-dm-select">
+                                    @foreach ($authModeOptions as $amVal => $amLabel)
+                                        <option value="{{ $amVal }}">{{ $amLabel }}</option>
+                                    @endforeach
+                                </select>
+                                @error('settingAuthMode') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
                                 <span>Interval Sinkronisasi (60–1800 detik)</span>
                                 <input type="number" min="60" max="1800" wire:model="settingSyncIntervalSec" class="lk-dm-input" />
                                 @error('settingSyncIntervalSec') <span class="lk-dm-err">{{ $message }}</span> @enderror
@@ -867,7 +883,16 @@
                             </label>
 
                             <label class="lk-dm-field">
-                                <span>Override Verifikasi DDMM (Opsional)</span>
+                                <span>Override Mode Login (Opsional)</span>
+                                <select wire:model="registerAuthModeOverride" class="lk-dm-select">
+                                    <option value="">Ikuti Global</option>
+                                    <option value="nis_only">Mode Cepat (NIS Saja)</option>
+                                    <option value="password">Mode Aman (NIS + Password)</option>
+                                </select>
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Override Verifikasi DDMM Legacy (Opsional)</span>
                                 <select wire:model="registerDdmmOverride" class="lk-dm-select">
                                     <option value="">Ikuti Pengaturan Global</option>
                                     <option value="1">Wajib DDMM (ON)</option>
@@ -912,7 +937,16 @@
                     </label>
 
                     <label class="lk-dm-field">
-                        <span>Override Verifikasi DDMM</span>
+                        <span>Override Mode Login</span>
+                        <select wire:model="editAuthModeOverride" class="lk-dm-select">
+                            <option value="">Ikuti Global</option>
+                            <option value="nis_only">Mode Cepat (NIS Saja)</option>
+                            <option value="password">Mode Aman (NIS + Password)</option>
+                        </select>
+                    </label>
+
+                    <label class="lk-dm-field">
+                        <span>Override Verifikasi DDMM Legacy</span>
                         <select wire:model="editDdmmOverride" class="lk-dm-select">
                             <option value="">Ikuti Pengaturan Global</option>
                             <option value="1">Wajib DDMM (ON)</option>

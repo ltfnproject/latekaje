@@ -16,6 +16,9 @@ class DeviceClient extends Model
     public const UNLOCK_MODE_ASSIGNED = 'assigned';
     public const UNLOCK_MODE_EVENT = 'event';
 
+    public const AUTH_MODE_NIS_ONLY = 'nis_only';
+    public const AUTH_MODE_PASSWORD = 'password';
+
     protected $fillable = [
         'asset_item_id',
         'client_uid',
@@ -23,6 +26,7 @@ class DeviceClient extends Model
         'device_salt',
         'tracking_level_override',
         'require_ddmm_override',
+        'auth_mode_override',
         'agent_version',
         'hostname',
         'os_version',
@@ -71,6 +75,17 @@ class DeviceClient extends Model
         ];
     }
 
+    /**
+     * @return array<string, string>
+     */
+    public static function authModeOptions(): array
+    {
+        return [
+            self::AUTH_MODE_NIS_ONLY => 'Mode Cepat — NIS / NIP / Username Saja',
+            self::AUTH_MODE_PASSWORD => 'Mode Aman — NIS / NIP / Username + Password Akun LATEKAJE (Default DDMMYYYY)',
+        ];
+    }
+
     public function assetItem(): BelongsTo
     {
         return $this->belongsTo(AssetItem::class);
@@ -97,6 +112,35 @@ class DeviceClient extends Model
         }
 
         return Setting::boolean('agent_require_ddmm', false);
+    }
+
+    public function effectiveAuthMode(): string
+    {
+        if (in_array($this->auth_mode_override, [self::AUTH_MODE_NIS_ONLY, self::AUTH_MODE_PASSWORD], true)) {
+            return (string) $this->auth_mode_override;
+        }
+
+        $globalMode = trim((string) Setting::get('agent_auth_mode', ''));
+        if (in_array($globalMode, [self::AUTH_MODE_NIS_ONLY, self::AUTH_MODE_PASSWORD], true)) {
+            return $globalMode;
+        }
+
+        return $this->effectiveRequireDdmm() ? self::AUTH_MODE_PASSWORD : self::AUTH_MODE_NIS_ONLY;
+    }
+
+    public function policyHash(): string
+    {
+        $payload = json_encode([
+            $this->effectiveTrackingLevel(),
+            $this->effectiveAuthMode(),
+            $this->effectiveRequireDdmm(),
+            Setting::boolean('agent_popup_required', true),
+            max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
+            $this->activeUnlockPayload(),
+            (bool) $this->is_active,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        return substr(hash('sha256', (string) $payload), 0, 32);
     }
 
     public function verifyToken(string $plainToken): bool

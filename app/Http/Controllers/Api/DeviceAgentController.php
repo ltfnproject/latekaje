@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -28,8 +29,9 @@ class DeviceAgentController extends Controller
         $client->loadMissing(['assetItem.asset', 'assetItem.location']);
 
         $requireDdmm = $client->effectiveRequireDdmm();
+        $authMode = $client->effectiveAuthMode();
         $entries = $this->activeDirectoryEntries();
-        $directoryVersion = $this->computeDirectoryVersion($client, $requireDdmm, $entries);
+        $directoryVersion = $this->computeDirectoryVersion($client, $requireDdmm, $authMode, $entries);
 
         $release = DeviceAgentReleaseService::currentRelease();
         $releasePayload = ($release !== null && $release['exists'] && is_file($release['path']))
@@ -51,6 +53,8 @@ class DeviceAgentController extends Controller
             ],
             'policy' => [
                 'tracking_level' => $client->effectiveTrackingLevel(),
+                'auth_mode' => $authMode,
+                'policy_hash' => $client->policyHash(),
                 'require_ddmm' => $requireDdmm,
                 'popup_required' => Setting::boolean('agent_popup_required', true),
                 'sync_interval_sec' => max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
@@ -64,12 +68,152 @@ class DeviceAgentController extends Controller
         ]);
     }
 
+    public function poll(Request $request): JsonResponse
+    {
+        $client = $this->deviceClient($request);
+
+        return response()->json([
+            'policy_hash' => $client->policyHash(),
+            'auth_mode' => $client->effectiveAuthMode(),
+            'tracking_level' => $client->effectiveTrackingLevel(),
+            'require_ddmm' => $client->effectiveRequireDdmm(),
+            'popup_required' => Setting::boolean('agent_popup_required', true),
+            'sync_interval_sec' => max(30, (int) Setting::get('agent_sync_interval_sec', 180)),
+            'unlock' => $client->activeUnlockPayload(),
+            'server_time' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function verifyLogin(Request $request): JsonResponse
+    {
+        $this->deviceClient($request);
+
+        $validated = $request->validate([
+            'identifier' => ['required', 'string', 'max:100'],
+            'password' => ['required', 'string', 'max:100'],
+        ]);
+
+        $id = mb_strtolower(trim((string) $validated['identifier']));
+        $password = (string) $validated['password'];
+        $genericError = 'NIS / Username atau password tidak sesuai.';
+
+        if ($id === '' || $password === '') {
+            return response()->json(['ok' => false, 'message' => $genericError], 422);
+        }
+
+        $escapedPrefix = addcslashes($id, '%_\\').'@%';
+
+        $candidateUsers = User::query()
+            ->with('member:id,code,name,group,member_type,aktif')
+            ->where(function ($q) use ($id, $escapedPrefix): void {
+                $q->whereRaw('LOWER(COALESCE(code, "")) = ?', [$id])
+                    ->orWhereRaw('LOWER(email) = ?', [$id])
+                    ->orWhereRaw('LOWER(email) LIKE ?', [$escapedPrefix])
+                    ->orWhereHas('member', fn ($mq) => $mq->whereRaw('LOWER(code) = ?', [$id]));
+            })
+            ->get();
+
+        $matchedUsers = $candidateUsers->filter(function (User $u) use ($id): bool {
+            if (filled($u->code) && mb_strtolower(trim((string) $u->code)) === $id) {
+                return true;
+            }
+            if ($u->member !== null && filled($u->member->code) && mb_strtolower(trim((string) $u->member->code)) === $id) {
+                return true;
+            }
+            $emailLower = mb_strtolower(trim((string) $u->email));
+            if ($emailLower === $id) {
+                return true;
+            }
+
+            return $this->extractUsername($u->email) === $id;
+        })->values();
+
+        if ($matchedUsers->isNotEmpty()) {
+            foreach ($matchedUsers as $user) {
+                if (! $user->is_active) {
+                    continue;
+                }
+                if ($user->member !== null && ! $user->member->aktif) {
+                    continue;
+                }
+                if (! Hash::check($password, (string) $user->password)) {
+                    continue;
+                }
+
+                $username = $this->extractUsername($user->email);
+
+                if ($user->member !== null) {
+                    return response()->json([
+                        'ok' => true,
+                        'member' => [
+                            'code' => trim((string) $user->member->code),
+                            'username' => $username,
+                            'name' => (string) $user->member->name,
+                            'group' => $user->member->group,
+                            'member_type' => $user->member->member_type,
+                        ],
+                    ]);
+                }
+
+                $code = filled($user->code)
+                    ? trim((string) $user->code)
+                    : (string) ($username ?? '');
+
+                $groupLabel = match ($user->role) {
+                    'superadmin' => 'SUPER ADMIN',
+                    'admin' => 'KKK TJKT',
+                    'staff' => 'TOOLMAN',
+                    default => strtoupper((string) $user->role),
+                };
+
+                return response()->json([
+                    'ok' => true,
+                    'member' => [
+                        'code' => $code,
+                        'username' => $username,
+                        'name' => (string) $user->name,
+                        'group' => $groupLabel,
+                        'member_type' => (string) $user->role,
+                    ],
+                ]);
+            }
+
+            return response()->json(['ok' => false, 'message' => $genericError], 422);
+        }
+
+        // Fallback untuk Member aktif yang belum tertaut akun User
+        $member = Member::query()
+            ->with('user:id,member_id,is_active')
+            ->where('aktif', true)
+            ->whereRaw('LOWER(code) = ?', [$id])
+            ->first();
+
+        if ($member !== null && $member->user === null) {
+            $defaultPassword = $member->defaultInitialPassword();
+            if ($defaultPassword !== '' && hash_equals($defaultPassword, $password)) {
+                return response()->json([
+                    'ok' => true,
+                    'member' => [
+                        'code' => trim((string) $member->code),
+                        'username' => null,
+                        'name' => (string) $member->name,
+                        'group' => $member->group,
+                        'member_type' => $member->member_type,
+                    ],
+                ]);
+            }
+        }
+
+        return response()->json(['ok' => false, 'message' => $genericError], 422);
+    }
+
     public function directory(Request $request): JsonResponse|Response
     {
         $client = $this->deviceClient($request);
         $requireDdmm = $client->effectiveRequireDdmm();
+        $authMode = $client->effectiveAuthMode();
         $entries = $this->activeDirectoryEntries();
-        $version = $this->computeDirectoryVersion($client, $requireDdmm, $entries);
+        $version = $this->computeDirectoryVersion($client, $requireDdmm, $authMode, $entries);
         $etag = '"'.$version.'"';
 
         $ifNoneMatch = trim((string) $request->header('If-None-Match', ''));
@@ -80,7 +224,9 @@ class DeviceAgentController extends Controller
             }
         }
 
-        $items = $entries->map(function (array $entry) use ($client, $requireDdmm): array {
+        $includePasswordFallback = $authMode === DeviceClient::AUTH_MODE_PASSWORD;
+
+        $items = $entries->map(function (array $entry) use ($client, $requireDdmm, $includePasswordFallback): array {
             $row = [
                 'code' => $entry['code'],
                 'username' => $entry['username'],
@@ -100,12 +246,24 @@ class DeviceAgentController extends Controller
                 }
             }
 
+            if ($includePasswordFallback && $entry['birth_date'] !== null) {
+                $fallbackHash = DeviceAgentService::buildPasswordFallbackHash(
+                    (string) $entry['code'],
+                    $entry['birth_date'],
+                    (string) $client->device_salt,
+                );
+                if ($fallbackHash !== null) {
+                    $row['password_fallback_hash'] = $fallbackHash;
+                }
+            }
+
             return $row;
         })->values()->all();
 
         return response()
             ->json([
                 'directory_version' => $version,
+                'auth_mode' => $authMode,
                 'require_ddmm' => $requireDdmm,
                 'members' => $items,
             ])
@@ -380,8 +538,14 @@ class DeviceAgentController extends Controller
     /**
      * @param  Collection<int, array<string, mixed>>  $entries
      */
-    private function computeDirectoryVersion(DeviceClient $client, bool $requireDdmm, Collection $entries): string
-    {
+    private function computeDirectoryVersion(
+        DeviceClient $client,
+        bool $requireDdmm,
+        string $authMode,
+        Collection $entries,
+    ): string {
+        $includePasswordFallback = $authMode === DeviceClient::AUTH_MODE_PASSWORD;
+
         $fingerprint = $entries->map(fn (array $entry): string => implode('|', [
             (string) $entry['source'],
             (string) $entry['id'],
@@ -393,10 +557,13 @@ class DeviceAgentController extends Controller
             $requireDdmm && $entry['birth_date'] instanceof \DateTimeInterface
                 ? $entry['birth_date']->format('dm')
                 : '',
+            $includePasswordFallback && $entry['birth_date'] instanceof \DateTimeInterface
+                ? $entry['birth_date']->format('dmY')
+                : '',
             (string) $entry['updated_at'],
         ]))->implode(';');
 
-        $payload = ($requireDdmm ? '1' : '0').'|'.($client->device_salt ?? '').'|'.$fingerprint;
+        $payload = ($requireDdmm ? '1' : '0').'|'.$authMode.'|'.($client->device_salt ?? '').'|'.$fingerprint;
 
         return substr(hash('sha256', $payload), 0, 32);
     }

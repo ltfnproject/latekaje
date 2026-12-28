@@ -723,4 +723,236 @@ class DeviceAgentApiTest extends TestCase
         $this->assertSame(DeviceUsageSession::END_REASON_UNLOCK_EXPIRED, $saved->end_reason);
         $this->assertSame('TKA Gelombang 1', $saved->borrower_name);
     }
+
+    public function test_poll_returns_policy_hash_auth_mode_and_unlock_and_updates_when_changed(): void
+    {
+        Setting::set('agent_auth_mode', DeviceClient::AUTH_MODE_NIS_ONLY);
+        $device = $this->createPairedDevice();
+
+        // 1. State awal: nis_only, unlock = null
+        $r1 = $this->withToken($device['token'])
+            ->getJson('/api/device/poll')
+            ->assertOk()
+            ->assertJsonPath('auth_mode', DeviceClient::AUTH_MODE_NIS_ONLY)
+            ->assertJsonPath('unlock', null);
+
+        $hash1 = (string) $r1->json('policy_hash');
+        $this->assertNotEmpty($hash1);
+
+        // Bootstrap juga menyertakan auth_mode & policy_hash identik
+        $this->withToken($device['token'])
+            ->getJson('/api/device/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('policy.auth_mode', DeviceClient::AUTH_MODE_NIS_ONLY)
+            ->assertJsonPath('policy.policy_hash', $hash1);
+
+        // 2. Ubah auth_mode global ke password -> policy_hash berubah
+        Setting::set('agent_auth_mode', DeviceClient::AUTH_MODE_PASSWORD);
+        $r2 = $this->withToken($device['token'])
+            ->getJson('/api/device/poll')
+            ->assertOk()
+            ->assertJsonPath('auth_mode', DeviceClient::AUTH_MODE_PASSWORD);
+        $hash2 = (string) $r2->json('policy_hash');
+        $this->assertNotSame($hash1, $hash2);
+
+        // 3. Aktifkan Mode Khusus -> unlock terisi & policy_hash berubah lagi
+        $until = now()->addHours(2)->startOfMinute();
+        $device['client']->update([
+            'unlock_mode' => DeviceClient::UNLOCK_MODE_EVENT,
+            'unlock_borrower_name' => 'Ujian TKA Lab',
+            'unlock_borrower_group' => 'AGENDA UMUM',
+            'unlock_until' => $until,
+        ]);
+
+        $r3 = $this->withToken($device['token'])
+            ->getJson('/api/device/poll')
+            ->assertOk()
+            ->assertJsonPath('unlock.active', true)
+            ->assertJsonPath('unlock.mode', DeviceClient::UNLOCK_MODE_EVENT)
+            ->assertJsonPath('unlock.borrower_name', 'Ujian TKA Lab');
+        $hash3 = (string) $r3->json('policy_hash');
+        $this->assertNotSame($hash2, $hash3);
+
+        // 4. Cabut Mode Khusus -> unlock null & policy_hash kembali sama dengan hash2
+        $device['client']->clearUnlock();
+        $r4 = $this->withToken($device['token'])
+            ->getJson('/api/device/poll')
+            ->assertOk()
+            ->assertJsonPath('unlock', null);
+        $this->assertSame($hash2, (string) $r4->json('policy_hash'));
+    }
+
+    public function test_verify_login_supports_user_password_changed_password_member_fallback_and_rejects_invalid_or_inactive(): void
+    {
+        $device = $this->createPairedDevice();
+        $suffix = strtolower(Str::random(6));
+
+        // 1. User tertaut Member dengan password yang sudah diganti dari DDMMYYYY
+        $studentCode = 'NIS'.random_int(100000, 999999);
+        $linkedMember = Member::create([
+            'code' => $studentCode,
+            'name' => 'Siswa Password Baru '.$suffix,
+            'group' => 'XII TJKT A',
+            'member_type' => Member::TYPE_STUDENT,
+            'birth_date' => '2008-08-17',
+            'aktif' => true,
+        ]);
+        $linkedUser = User::create([
+            'name' => $linkedMember->name,
+            'email' => "siswa.pw.{$suffix}@smkw9jepara.sch.id",
+            'code' => $studentCode,
+            'member_id' => $linkedMember->id,
+            'password' => 'PasswordAwal123!',
+            'role' => 'users',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        // Ganti password user
+        $linkedUser->update(['password' => 'PasswordBaru456!']);
+
+        // Login sukses pakai NIS + password baru
+        $this->withToken($device['token'])
+            ->postJson('/api/device/verify-login', [
+                'identifier' => strtolower($studentCode),
+                'password' => 'PasswordBaru456!',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('member.code', $studentCode)
+            ->assertJsonPath('member.username', "siswa.pw.{$suffix}")
+            ->assertJsonPath('member.name', $linkedMember->name);
+
+        // Login sukses pakai username prefix email + password baru
+        $this->withToken($device['token'])
+            ->postJson('/api/device/verify-login', [
+                'identifier' => "siswa.pw.{$suffix}",
+                'password' => 'PasswordBaru456!',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('member.code', $studentCode);
+
+        // Password lama atau DDMMYYYY lama ditolak 422 karena User sudah mengganti password
+        $this->withToken($device['token'])
+            ->postJson('/api/device/verify-login', [
+                'identifier' => $studentCode,
+                'password' => '17082008',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('message', 'NIS / Username atau password tidak sesuai.');
+
+        // 2. Member aktif TANPA akun User -> sukses pakai fallback DDMMYYYY
+        $plainMemberCode = 'NIS'.random_int(100000, 999999);
+        $plainMember = Member::create([
+            'code' => $plainMemberCode,
+            'name' => 'Siswa Fallback '.$suffix,
+            'group' => 'X TJKT B',
+            'member_type' => Member::TYPE_STUDENT,
+            'birth_date' => '2010-03-05',
+            'aktif' => true,
+        ]);
+
+        $this->withToken($device['token'])
+            ->postJson('/api/device/verify-login', [
+                'identifier' => $plainMemberCode,
+                'password' => '05032010',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('member.code', $plainMemberCode)
+            ->assertJsonPath('member.name', $plainMember->name);
+
+        // Password salah untuk Member -> 422
+        $this->withToken($device['token'])
+            ->postJson('/api/device/verify-login', [
+                'identifier' => $plainMemberCode,
+                'password' => '00000000',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('ok', false);
+
+        // 3. User nonaktif -> ditolak 422
+        $inactiveUser = User::create([
+            'name' => 'Staff Nonaktif '.$suffix,
+            'email' => "nonaktif.{$suffix}@smkw9jepara.sch.id",
+            'code' => 'NIP-OFF-'.$suffix,
+            'password' => 'SecretPass99!',
+            'role' => 'staff',
+            'is_active' => false,
+            'must_change_password' => false,
+        ]);
+
+        $this->withToken($device['token'])
+            ->postJson('/api/device/verify-login', [
+                'identifier' => $inactiveUser->code,
+                'password' => 'SecretPass99!',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('message', 'NIS / Username atau password tidak sesuai.');
+    }
+
+    public function test_directory_sends_password_fallback_hash_only_in_password_mode_without_leaking_secrets(): void
+    {
+        $studentCode = 'NIS'.random_int(100000, 999999);
+        $member = Member::create([
+            'code' => $studentCode,
+            'name' => 'Siswa Uji Fallback Hash',
+            'group' => 'XI TJKT B',
+            'member_type' => Member::TYPE_STUDENT,
+            'birth_date' => '2009-11-25',
+            'aktif' => true,
+        ]);
+        User::create([
+            'name' => $member->name,
+            'email' => 'hashcheck'.random_int(100, 999).'@smkw9jepara.sch.id',
+            'code' => $studentCode,
+            'member_id' => $member->id,
+            'password' => 'RahasiaSuper123!',
+            'role' => 'users',
+            'is_active' => true,
+            'must_change_password' => false,
+        ]);
+
+        Setting::set('agent_auth_mode', DeviceClient::AUTH_MODE_NIS_ONLY);
+        Setting::set('agent_require_ddmm', '0');
+        $device = $this->createPairedDevice();
+
+        // Mode nis_only: TIDAK ada password_fallback_hash
+        $respFast = $this->withToken($device['token'])
+            ->getJson('/api/device/directory')
+            ->assertOk()
+            ->assertJsonPath('auth_mode', DeviceClient::AUTH_MODE_NIS_ONLY);
+
+        $verFast = (string) $respFast->json('directory_version');
+        $foundFast = collect($respFast->json('members'))->firstWhere('code', $studentCode);
+        $this->assertArrayNotHasKey('password_fallback_hash', $foundFast);
+
+        // Mode password: ada password_fallback_hash HMAC(code:ddmmyyyy, salt) & TANPA birth_date / bcrypt hash
+        $device['client']->update(['auth_mode_override' => DeviceClient::AUTH_MODE_PASSWORD]);
+        $device['client']->refresh();
+
+        $respPw = $this->withToken($device['token'])
+            ->getJson('/api/device/directory')
+            ->assertOk()
+            ->assertJsonPath('auth_mode', DeviceClient::AUTH_MODE_PASSWORD);
+
+        $rawBody = (string) $respPw->getContent();
+        $this->assertStringNotContainsString('birth_date', $rawBody);
+        $this->assertStringNotContainsString('2009-11-25', $rawBody);
+        $this->assertStringNotContainsString('$2y$', $rawBody);
+
+        $verPw = (string) $respPw->json('directory_version');
+        $this->assertNotSame($verFast, $verPw);
+
+        $foundPw = collect($respPw->json('members'))->firstWhere('code', $studentCode);
+        $expectedHash = hash_hmac('sha256', strtolower($studentCode).':25112009', $device['client']->device_salt);
+        $this->assertSame($expectedHash, $foundPw['password_fallback_hash'] ?? null);
+        $this->assertSame(
+            $expectedHash,
+            DeviceAgentService::buildPasswordFallbackHash($studentCode, $member->birth_date, $device['client']->device_salt)
+        );
+    }
 }

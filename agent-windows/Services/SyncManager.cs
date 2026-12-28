@@ -19,11 +19,14 @@ namespace LatekajeAgent.Services
 
     public sealed class SyncManager : IDisposable
     {
+        private readonly AgentConfig _config;
         private readonly LocalDatabase _db;
         private readonly ApiClient _api;
         private readonly TelemetryCollector _telemetry;
         private readonly AutoUpdateService _autoUpdater;
         private readonly SemaphoreSlim _syncLock = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _pollLock = new SemaphoreSlim(1, 1);
+        private DeviceInfo _cachedDevice;
 
         public bool IsOnline { get; private set; }
         public DateTimeOffset? LastSyncAt { get; private set; }
@@ -33,12 +36,14 @@ namespace LatekajeAgent.Services
         public event Action? DirectoryUpdated;
         public event Action<bool, string?>? StatusChanged;
 
-        public SyncManager(LocalDatabase db, ApiClient api, TelemetryCollector telemetry, AutoUpdateService autoUpdater)
+        public SyncManager(AgentConfig config, LocalDatabase db, ApiClient api, TelemetryCollector telemetry, AutoUpdateService autoUpdater)
         {
+            _config = config;
             _db = db;
             _api = api;
             _telemetry = telemetry;
             _autoUpdater = autoUpdater;
+            _cachedDevice = _db.GetDeviceInfo(_config);
         }
 
         public async Task<SyncResult> SyncNowAsync(CancellationToken ct = default)
@@ -57,12 +62,17 @@ namespace LatekajeAgent.Services
 
                 if (bootstrap.Device != null)
                 {
+                    _cachedDevice = bootstrap.Device;
                     _db.SaveDeviceInfo(bootstrap.Device);
                 }
 
                 AgentPolicy policy = bootstrap.Policy ?? _db.GetPolicy();
                 policy.TrackingLevel = Math.Clamp(policy.TrackingLevel, 0, 3);
                 policy.SyncIntervalSec = Math.Max(30, policy.SyncIntervalSec);
+                if (string.IsNullOrWhiteSpace(policy.AuthMode))
+                {
+                    policy.AuthMode = policy.RequireDdmm ? "password" : "nis_only";
+                }
                 _db.SavePolicy(policy);
 
                 if (bootstrap.Device != null)
@@ -177,6 +187,106 @@ namespace LatekajeAgent.Services
             return result;
         }
 
+        public async Task<bool> PollPolicyLightweightAsync(CancellationToken ct = default)
+        {
+            if (!await _pollLock.WaitAsync(0, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            try
+            {
+                PollResponse poll = await _api.PollPolicyAsync(ct).ConfigureAwait(false);
+                bool wasOnline = IsOnline;
+                IsOnline = true;
+                if (!wasOnline)
+                {
+                    StatusChanged?.Invoke(true, null);
+                }
+
+                AgentPolicy current = _db.GetPolicy();
+                string nextAuthMode = string.IsNullOrWhiteSpace(poll.AuthMode)
+                    ? (poll.RequireDdmm ? "password" : "nis_only")
+                    : poll.AuthMode.Trim();
+
+                bool hashChanged = !string.Equals(current.PolicyHash ?? string.Empty, poll.PolicyHash ?? string.Empty, StringComparison.Ordinal);
+                bool authModeChanged = !string.Equals(current.AuthMode ?? "nis_only", nextAuthMode, StringComparison.OrdinalIgnoreCase);
+                bool unlockChanged = (current.Unlock?.IsCurrentlyActive() ?? false) != (poll.Unlock?.IsCurrentlyActive() ?? false)
+                    || !string.Equals(current.Unlock?.Until ?? string.Empty, poll.Unlock?.Until ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(current.Unlock?.Mode ?? string.Empty, poll.Unlock?.Mode ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(current.Unlock?.BorrowerName ?? string.Empty, poll.Unlock?.BorrowerName ?? string.Empty, StringComparison.Ordinal);
+                bool otherChanged = current.TrackingLevel != Math.Clamp(poll.TrackingLevel, 0, 3)
+                    || current.RequireDdmm != poll.RequireDdmm
+                    || current.PopupRequired != poll.PopupRequired
+                    || current.SyncIntervalSec != Math.Max(30, poll.SyncIntervalSec);
+
+                if (hashChanged || authModeChanged || unlockChanged || otherChanged)
+                {
+                    current.PolicyHash = poll.PolicyHash;
+                    current.AuthMode = nextAuthMode;
+                    current.TrackingLevel = Math.Clamp(poll.TrackingLevel, 0, 3);
+                    current.RequireDdmm = poll.RequireDdmm;
+                    current.PopupRequired = poll.PopupRequired;
+                    current.SyncIntervalSec = Math.Max(30, poll.SyncIntervalSec);
+                    current.Unlock = poll.Unlock;
+
+                    _db.SavePolicy(current);
+                    PolicyAndDeviceUpdated?.Invoke(_cachedDevice, current);
+
+                    if (authModeChanged)
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await SyncNowAsync().ConfigureAwait(false);
+                            }
+                            catch
+                            {
+                            }
+                        });
+                    }
+
+                    return true;
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (IsOnline)
+                {
+                    IsOnline = false;
+                    StatusChanged?.Invoke(false, ex.Message);
+                }
+                return false;
+            }
+            finally
+            {
+                _pollLock.Release();
+            }
+        }
+
+        public async Task<VerifyLoginAttemptResult> VerifyLoginAsync(
+            string identifier,
+            string password,
+            CancellationToken ct = default)
+        {
+            VerifyLoginAttemptResult res = await _api.VerifyLoginAsync(identifier, password, ct).ConfigureAwait(false);
+            if (!res.NetworkUnavailable && !IsOnline)
+            {
+                IsOnline = true;
+                StatusChanged?.Invoke(true, null);
+            }
+            else if (res.NetworkUnavailable && IsOnline)
+            {
+                IsOnline = false;
+                StatusChanged?.Invoke(false, res.ErrorMessage);
+            }
+
+            return res;
+        }
+
         public async Task<AutoUpdateCheckResult> CheckForUpdatesNowAsync(CancellationToken ct = default)
         {
             try
@@ -288,6 +398,7 @@ namespace LatekajeAgent.Services
         public void Dispose()
         {
             _syncLock.Dispose();
+            _pollLock.Dispose();
         }
     }
 }

@@ -845,4 +845,69 @@ class DeviceMonitorUiTest extends TestCase
 
         $this->assertDatabaseHas('device_usage_sessions', ['id' => $session->id]);
     }
+
+    public function test_dual_auth_mode_global_and_per_device_override_rbac(): void
+    {
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        $admin = $this->makeUser('admin');
+        $superadmin = $this->makeUser('superadmin');
+        $staff = $this->makeUser('staff');
+        $assistant = $this->makeUser('assistant');
+        $borrower = $this->makeUser('users');
+
+        // 1. KKK (admin) dapat mengubah agent_auth_mode global ke password
+        $this->actingAs($admin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SETTINGS)
+            ->assertSee('Mode Login Agent')
+            ->set('settingAuthMode', DeviceClient::AUTH_MODE_PASSWORD)
+            ->call('saveGlobalSettings')
+            ->assertHasNoErrors();
+
+        $this->assertSame(DeviceClient::AUTH_MODE_PASSWORD, (string) Setting::get('agent_auth_mode'));
+        $this->assertSame(DeviceClient::AUTH_MODE_PASSWORD, $client->fresh()->effectiveAuthMode());
+
+        // 2. Super Admin dapat mengatur override per-PC ke nis_only (override menang atas global)
+        $this->actingAs($superadmin);
+        Livewire::test(DeviceMonitor::class)
+            ->call('openEditOverrideModal', $client->id)
+            ->set('editAuthModeOverride', DeviceClient::AUTH_MODE_NIS_ONLY)
+            ->call('saveDeviceOverride')
+            ->assertHasNoErrors();
+
+        $client->refresh();
+        $this->assertSame(DeviceClient::AUTH_MODE_NIS_ONLY, $client->auth_mode_override);
+        $this->assertSame(DeviceClient::AUTH_MODE_NIS_ONLY, $client->effectiveAuthMode());
+
+        // Badge Mode Cepat (Override) tampil di Tab 1
+        $this->actingAs($superadmin)
+            ->get('/admin/device-monitor')
+            ->assertOk()
+            ->assertSee('Mode Cepat (Override)');
+
+        // 3. Toolman (staff) ditolak 403 saat mencoba ubah global settings atau override per-PC
+        $this->actingAs($staff);
+        Livewire::test(DeviceMonitor::class)
+            ->set('settingAuthMode', DeviceClient::AUTH_MODE_NIS_ONLY)
+            ->call('saveGlobalSettings')
+            ->assertForbidden();
+
+        Livewire::test(DeviceMonitor::class)
+            ->call('openEditOverrideModal', $client->id)
+            ->assertForbidden();
+
+        Livewire::test(DeviceMonitor::class)
+            ->set('editClientId', $client->id)
+            ->set('editAuthModeOverride', DeviceClient::AUTH_MODE_PASSWORD)
+            ->call('saveDeviceOverride')
+            ->assertForbidden();
+
+        // 4. Assistant & Users ditolak 403 akses DeviceMonitor
+        foreach ([$assistant, $borrower] as $denied) {
+            $this->actingAs($denied);
+            Livewire::test(DeviceMonitor::class)->assertForbidden();
+        }
+    }
 }

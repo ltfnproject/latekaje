@@ -60,6 +60,8 @@ class DeviceMonitor extends Page
 
     public string $registerDdmmOverride = '';
 
+    public string $registerAuthModeOverride = '';
+
     // Tab 1: Edit Override Modal (KKK & Superadmin only)
     public bool $showEditModal = false;
 
@@ -70,6 +72,8 @@ class DeviceMonitor extends Page
     public string $editLevelOverride = '';
 
     public string $editDdmmOverride = '';
+
+    public string $editAuthModeOverride = '';
 
     public bool $editIsActive = true;
 
@@ -141,6 +145,8 @@ class DeviceMonitor extends Page
 
     // Tab 3: Global Settings (KKK & Superadmin only)
     public int $settingDefaultLevel = DeviceClient::LEVEL_TIMELINE;
+
+    public string $settingAuthMode = DeviceClient::AUTH_MODE_NIS_ONLY;
 
     public bool $settingRequireDdmm = false;
 
@@ -286,6 +292,7 @@ class DeviceMonitor extends Page
         $this->registerAssetItemId = '';
         $this->registerLevelOverride = '';
         $this->registerDdmmOverride = '';
+        $this->registerAuthModeOverride = '';
         $this->showRegisterModal = true;
     }
 
@@ -303,6 +310,7 @@ class DeviceMonitor extends Page
             'registerAssetItemId' => ['required', 'integer', 'exists:asset_items,id'],
             'registerLevelOverride' => ['nullable', 'in:,0,1,2,3'],
             'registerDdmmOverride' => ['nullable', 'in:,0,1'],
+            'registerAuthModeOverride' => ['nullable', 'in:,nis_only,password'],
         ], [
             'registerAssetItemId.required' => 'Pilih unit PC atau Laptop terlebih dahulu.',
         ]);
@@ -323,8 +331,11 @@ class DeviceMonitor extends Page
         $ddmmOverride = ($canManage && $this->registerDdmmOverride !== '')
             ? ($this->registerDdmmOverride === '1')
             : null;
+        $authModeOverride = ($canManage && $this->registerAuthModeOverride !== '')
+            ? $this->registerAuthModeOverride
+            : null;
 
-        $paired = DeviceAgentService::registerOrPair($item, $levelOverride, $ddmmOverride);
+        $paired = DeviceAgentService::registerOrPair($item, $levelOverride, $ddmmOverride, $authModeOverride);
         /** @var DeviceClient $client */
         $client = $paired['client'];
         $plainToken = $paired['plain_token'];
@@ -391,6 +402,7 @@ class DeviceMonitor extends Page
         $this->editClientLabel = $client->assetItem?->displayLabel() ?? "Unit #{$client->asset_item_id}";
         $this->editLevelOverride = $client->tracking_level_override === null ? '' : (string) $client->tracking_level_override;
         $this->editDdmmOverride = $client->require_ddmm_override === null ? '' : ($client->require_ddmm_override ? '1' : '0');
+        $this->editAuthModeOverride = (string) ($client->auth_mode_override ?? '');
         $this->editIsActive = (bool) $client->is_active;
         $this->showEditModal = true;
     }
@@ -408,6 +420,7 @@ class DeviceMonitor extends Page
         $this->validate([
             'editLevelOverride' => ['nullable', 'in:,0,1,2,3'],
             'editDdmmOverride' => ['nullable', 'in:,0,1'],
+            'editAuthModeOverride' => ['nullable', 'in:,nis_only,password'],
             'editIsActive' => ['boolean'],
         ]);
 
@@ -415,10 +428,12 @@ class DeviceMonitor extends Page
 
         $levelOverride = $this->editLevelOverride === '' ? null : (int) $this->editLevelOverride;
         $ddmmOverride = $this->editDdmmOverride === '' ? null : ($this->editDdmmOverride === '1');
+        $authModeOverride = $this->editAuthModeOverride === '' ? null : $this->editAuthModeOverride;
 
         $client->update([
             'tracking_level_override' => $levelOverride,
             'require_ddmm_override' => $ddmmOverride,
+            'auth_mode_override' => $authModeOverride,
             'is_active' => $this->editIsActive,
         ]);
 
@@ -431,6 +446,7 @@ class DeviceMonitor extends Page
             [
                 'tracking_level_override' => $levelOverride,
                 'require_ddmm_override' => $ddmmOverride,
+                'auth_mode_override' => $authModeOverride,
                 'is_active' => $this->editIsActive,
             ],
         );
@@ -969,6 +985,7 @@ class DeviceMonitor extends Page
 
         $this->validate([
             'settingDefaultLevel' => ['required', 'integer', 'in:0,1,2,3'],
+            'settingAuthMode' => ['required', 'in:nis_only,password'],
             'settingRequireDdmm' => ['boolean'],
             'settingPopupRequired' => ['boolean'],
             'settingSyncIntervalSec' => ['required', 'integer', 'min:60', 'max:1800'],
@@ -977,6 +994,7 @@ class DeviceMonitor extends Page
         ]);
 
         Setting::set('agent_default_level', (string) $this->settingDefaultLevel);
+        Setting::set('agent_auth_mode', $this->settingAuthMode);
         Setting::set('agent_require_ddmm', $this->settingRequireDdmm ? '1' : '0');
         Setting::set('agent_popup_required', $this->settingPopupRequired ? '1' : '0');
         Setting::set('agent_sync_interval_sec', (string) $this->settingSyncIntervalSec);
@@ -996,6 +1014,7 @@ class DeviceMonitor extends Page
             null,
             [
                 'agent_default_level' => $this->settingDefaultLevel,
+                'agent_auth_mode' => $this->settingAuthMode,
                 'agent_require_ddmm' => $this->settingRequireDdmm,
                 'agent_popup_required' => $this->settingPopupRequired,
                 'agent_sync_interval_sec' => $this->settingSyncIntervalSec,
@@ -1018,6 +1037,10 @@ class DeviceMonitor extends Page
             min(DeviceClient::LEVEL_TIMELINE_DOMAIN, (int) Setting::get('agent_default_level', DeviceClient::LEVEL_TIMELINE))
         );
         $this->settingRequireDdmm = Setting::boolean('agent_require_ddmm', false);
+        $savedAuthMode = trim((string) Setting::get('agent_auth_mode', ''));
+        $this->settingAuthMode = in_array($savedAuthMode, [DeviceClient::AUTH_MODE_NIS_ONLY, DeviceClient::AUTH_MODE_PASSWORD], true)
+            ? $savedAuthMode
+            : ($this->settingRequireDdmm ? DeviceClient::AUTH_MODE_PASSWORD : DeviceClient::AUTH_MODE_NIS_ONLY);
         $this->settingPopupRequired = Setting::boolean('agent_popup_required', true);
         $this->settingSyncIntervalSec = max(60, min(1800, (int) Setting::get('agent_sync_interval_sec', 180)));
         $this->settingRetentionDays = max(30, min(730, (int) Setting::get('agent_retention_days', 180)));
@@ -1221,6 +1244,7 @@ class DeviceMonitor extends Page
             'currentRelease' => $currentRelease,
             'hasTechnicianPin' => $hasTechnicianPin,
             'levelOptions' => DeviceClient::levelOptions(),
+            'authModeOptions' => DeviceClient::authModeOptions(),
         ];
     }
 }
