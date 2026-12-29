@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DeviceAgentDownloadController;
+use App\Http\Controllers\DeviceUsageReportController;
 use App\Http\Controllers\InventoryReportController;
 use App\Http\Controllers\PrintQrController;
 use App\Http\Controllers\PrivateFileController;
@@ -60,6 +61,11 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function (): void 
         ->name('reports.stock-opname.print');
     Route::get('/reports/stock-opname/{stockOpname}/export-excel', [StockOpnameReportController::class, 'exportExcel'])
         ->name('reports.stock-opname.export-excel');
+
+    Route::get('/reports/device-usage/print', [DeviceUsageReportController::class, 'print'])
+        ->name('reports.device-usage.print');
+    Route::get('/reports/device-usage/export-excel', [DeviceUsageReportController::class, 'exportExcel'])
+        ->name('reports.device-usage.export-excel');
 });
 
 Route::redirect('/login', '/admin/login')->name('login');

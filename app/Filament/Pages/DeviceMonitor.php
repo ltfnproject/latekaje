@@ -33,6 +33,9 @@ class DeviceMonitor extends Page
 
     public const ONLINE_THRESHOLD_SECONDS = 60;
 
+    /** @var list<int> */
+    public const MONITOR_POLL_OPTIONS = [0, 5, 10, 15, 30, 60];
+
     public const DEFAULT_LOCK_MESSAGE = 'Perhatikan penjelasan di depan — sesi Anda tetap aktif.';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedComputerDesktop;
@@ -181,6 +184,51 @@ class DeviceMonitor extends Page
     public bool $settingTamperWaEnabled = true;
 
     public string $settingTamperWaTarget = '';
+
+    public int $settingMonitorPollSec = 15;
+
+    public int $settingOfflineThresholdSec = self::ONLINE_THRESHOLD_SECONDS;
+
+    public int $settingTamperWaCooldownMin = 10;
+
+    public int $settingTamperBadgeHours = 24;
+
+    public static function monitorPollSeconds(): int
+    {
+        $raw = (int) Setting::get('agent_monitor_poll_sec', 15);
+
+        return in_array($raw, self::MONITOR_POLL_OPTIONS, true) ? $raw : 15;
+    }
+
+    public static function offlineThresholdSeconds(): int
+    {
+        return max(30, min(600, (int) Setting::get('agent_offline_threshold_sec', self::ONLINE_THRESHOLD_SECONDS)));
+    }
+
+    public static function tamperWaCooldownMinutes(): int
+    {
+        return max(1, min(120, (int) Setting::get('agent_tamper_wa_cooldown_min', 10)));
+    }
+
+    public static function tamperBadgeHours(): int
+    {
+        return max(1, min(168, (int) Setting::get('agent_tamper_badge_hours', 24)));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function monitorPollOptions(): array
+    {
+        return [
+            0 => 'Mati (Manual / Reverb Saja)',
+            5 => '5 detik',
+            10 => '10 detik',
+            15 => '15 detik (Default)',
+            30 => '30 detik',
+            60 => '60 detik',
+        ];
+    }
 
     public static function getNavigationGroup(): string|\UnitEnum|null
     {
@@ -986,7 +1034,7 @@ class DeviceMonitor extends Page
         $client = DeviceClient::query()->with('assetItem.asset')->findOrFail($deviceClientId);
         $now = now();
         $isOffline = $client->last_seen_at === null
-            || $client->last_seen_at->lt($now->copy()->subSeconds(self::ONLINE_THRESHOLD_SECONDS));
+            || $client->last_seen_at->lt($now->copy()->subSeconds(self::offlineThresholdSeconds()));
 
         $client->update([
             'force_logout_at' => $now,
@@ -999,7 +1047,7 @@ class DeviceMonitor extends Page
 
         $closedSessions = 0;
         if ($isOffline) {
-            $closedSessions = $this->closeActiveSessionsAsForceLogout([$client->id], $now);
+            $closedSessions = DeviceAgentService::closeActiveSessionsAsForceLogout([$client->id], $now);
         }
 
         $client->refresh();
@@ -1192,7 +1240,7 @@ class DeviceMonitor extends Page
         $locId = (int) $this->roomLogoutLocationId;
         $location = Location::query()->findOrFail($locId);
         $now = now();
-        $offlineCutoff = $now->copy()->subSeconds(self::ONLINE_THRESHOLD_SECONDS);
+        $offlineCutoff = $now->copy()->subSeconds(self::offlineThresholdSeconds());
 
         $roomClients = DeviceClient::query()
             ->where('is_active', true)
@@ -1221,7 +1269,7 @@ class DeviceMonitor extends Page
 
         $closedSessions = $offlineIds === []
             ? 0
-            : $this->closeActiveSessionsAsForceLogout($offlineIds, $now);
+            : DeviceAgentService::closeActiveSessionsAsForceLogout($offlineIds, $now);
 
         ActivityLogger::log(
             'device_client.room_force_logout',
@@ -1263,29 +1311,7 @@ class DeviceMonitor extends Page
      */
     private function closeActiveSessionsAsForceLogout(array $deviceClientIds, Carbon $now): int
     {
-        if ($deviceClientIds === []) {
-            return 0;
-        }
-
-        $openSessions = DeviceUsageSession::query()
-            ->whereIn('device_client_id', $deviceClientIds)
-            ->whereNull('ended_at')
-            ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
-            ->get(['id', 'started_at']);
-
-        foreach ($openSessions as $session) {
-            $duration = $session->started_at !== null
-                ? max(0, (int) $session->started_at->diffInMinutes($now))
-                : 0;
-
-            $session->update([
-                'ended_at' => $now,
-                'duration_minutes' => $duration,
-                'end_reason' => DeviceUsageSession::END_REASON_FORCE_LOGOUT,
-            ]);
-        }
-
-        return $openSessions->count();
+        return DeviceAgentService::closeActiveSessionsAsForceLogout($deviceClientIds, $now);
     }
 
     public function openSessionDetail(int $sessionId): void
@@ -1445,6 +1471,10 @@ class DeviceMonitor extends Page
             'settingTechnicianPin' => ['nullable', 'string', 'min:4', 'max:32'],
             'settingTamperWaEnabled' => ['boolean'],
             'settingTamperWaTarget' => ['nullable', 'string', 'max:120'],
+            'settingMonitorPollSec' => ['required', 'integer', 'in:0,5,10,15,30,60'],
+            'settingOfflineThresholdSec' => ['required', 'integer', 'min:30', 'max:600'],
+            'settingTamperWaCooldownMin' => ['required', 'integer', 'min:1', 'max:120'],
+            'settingTamperBadgeHours' => ['required', 'integer', 'min:1', 'max:168'],
         ]);
 
         Setting::set('agent_default_level', (string) $this->settingDefaultLevel);
@@ -1455,6 +1485,10 @@ class DeviceMonitor extends Page
         Setting::set('agent_retention_days', (string) $this->settingRetentionDays);
         Setting::set('agent_tamper_wa_enabled', $this->settingTamperWaEnabled ? '1' : '0');
         Setting::set('agent_tamper_wa_target', trim($this->settingTamperWaTarget));
+        Setting::set('agent_monitor_poll_sec', (string) $this->settingMonitorPollSec);
+        Setting::set('agent_offline_threshold_sec', (string) $this->settingOfflineThresholdSec);
+        Setting::set('agent_tamper_wa_cooldown_min', (string) $this->settingTamperWaCooldownMin);
+        Setting::set('agent_tamper_badge_hours', (string) $this->settingTamperBadgeHours);
 
         $pinUpdated = false;
         $cleanPin = trim($this->settingTechnicianPin);
@@ -1477,6 +1511,10 @@ class DeviceMonitor extends Page
                 'agent_retention_days' => $this->settingRetentionDays,
                 'agent_tamper_wa_enabled' => $this->settingTamperWaEnabled,
                 'agent_tamper_wa_target' => trim($this->settingTamperWaTarget) !== '' ? trim($this->settingTamperWaTarget) : null,
+                'agent_monitor_poll_sec' => $this->settingMonitorPollSec,
+                'agent_offline_threshold_sec' => $this->settingOfflineThresholdSec,
+                'agent_tamper_wa_cooldown_min' => $this->settingTamperWaCooldownMin,
+                'agent_tamper_badge_hours' => $this->settingTamperBadgeHours,
                 'technician_pin_updated' => $pinUpdated,
             ],
         );
@@ -1505,6 +1543,10 @@ class DeviceMonitor extends Page
         $this->settingTechnicianPin = '';
         $this->settingTamperWaEnabled = Setting::boolean('agent_tamper_wa_enabled', true);
         $this->settingTamperWaTarget = trim((string) Setting::get('agent_tamper_wa_target', ''));
+        $this->settingMonitorPollSec = self::monitorPollSeconds();
+        $this->settingOfflineThresholdSec = self::offlineThresholdSeconds();
+        $this->settingTamperWaCooldownMin = self::tamperWaCooldownMinutes();
+        $this->settingTamperBadgeHours = self::tamperBadgeHours();
     }
 
     private function buildSessionsQuery(): Builder
@@ -1568,7 +1610,10 @@ class DeviceMonitor extends Page
 
         // KPI Tab 1 (Real-Time 3-Kondisi: Aktif Dipakai, Standby/Layar Kunci, Offline/Mati)
         $totalDevices = DeviceClient::query()->count();
-        $onlineThreshold = now()->subSeconds(self::ONLINE_THRESHOLD_SECONDS);
+        $offlineThresholdSec = self::offlineThresholdSeconds();
+        $monitorPollSec = self::monitorPollSeconds();
+        $tamperBadgeHours = self::tamperBadgeHours();
+        $onlineThreshold = now()->subSeconds($offlineThresholdSec);
 
         $onlineClientIds = DeviceClient::query()
             ->where('is_active', true)
@@ -1654,14 +1699,14 @@ class DeviceMonitor extends Page
             $devices = $deviceQuery->get();
         }
 
-        // Tab 1: Kejadian anti-tamper 24 jam terakhir (append-only: cek event terbaru per perangkat)
+        // Tab 1: Kejadian anti-tamper dalam jendela waktu konfigurasi (append-only: cek event terbaru per perangkat)
         $recentTampers = [];
         if ($this->activeTab === self::TAB_DEVICES && $devices->isNotEmpty()) {
             $deviceIds = $devices->pluck('id')->map(fn ($id): int => (int) $id)->all();
             $tamperLogs = ActivityLog::query()
                 ->whereIn('action', ['device_agent.tamper_detected', 'device_agent.tamper_alert_dismissed'])
                 ->whereIn('subject_id', $deviceIds)
-                ->where('created_at', '>=', now()->subHours(24))
+                ->where('created_at', '>=', now()->subHours($tamperBadgeHours))
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->get(['subject_id', 'action', 'properties', 'created_at']);
@@ -1787,6 +1832,10 @@ class DeviceMonitor extends Page
             'hasTechnicianPin' => $hasTechnicianPin,
             'levelOptions' => DeviceClient::levelOptions(),
             'authModeOptions' => DeviceClient::authModeOptions(),
+            'monitorPollSec' => $monitorPollSec,
+            'offlineThresholdSec' => $offlineThresholdSec,
+            'tamperBadgeHours' => $tamperBadgeHours,
+            'monitorPollOptions' => self::monitorPollOptions(),
         ];
     }
 }

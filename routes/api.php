@@ -66,9 +66,15 @@ Route::prefix('v1')
                 Route::get('/', [DeviceControlApiController::class, 'index'])->name('api.v1.devices.index');
                 Route::post('/room-unlock', [DeviceControlApiController::class, 'roomUnlock'])->name('api.v1.devices.room-unlock');
                 Route::delete('/room-unlock', [DeviceControlApiController::class, 'clearRoomUnlock'])->name('api.v1.devices.room-unlock.clear');
+                Route::post('/room-screen-lock', [DeviceControlApiController::class, 'roomScreenLock'])->name('api.v1.devices.room-screen-lock');
+                Route::delete('/room-screen-lock', [DeviceControlApiController::class, 'clearRoomScreenLock'])->name('api.v1.devices.room-screen-lock.clear');
+                Route::post('/room-force-logout', [DeviceControlApiController::class, 'roomForceLogout'])->name('api.v1.devices.room-force-logout');
                 Route::patch('/global-policy', [DeviceControlApiController::class, 'updateGlobalPolicy'])->name('api.v1.devices.global-policy');
                 Route::post('/{deviceClient}/unlock', [DeviceControlApiController::class, 'unlock'])->name('api.v1.devices.unlock');
                 Route::delete('/{deviceClient}/unlock', [DeviceControlApiController::class, 'clearUnlock'])->name('api.v1.devices.unlock.clear');
+                Route::post('/{deviceClient}/screen-lock', [DeviceControlApiController::class, 'screenLock'])->name('api.v1.devices.screen-lock');
+                Route::delete('/{deviceClient}/screen-lock', [DeviceControlApiController::class, 'clearScreenLock'])->name('api.v1.devices.screen-lock.clear');
+                Route::post('/{deviceClient}/force-logout', [DeviceControlApiController::class, 'forceLogout'])->name('api.v1.devices.force-logout');
                 Route::patch('/{deviceClient}/policy', [DeviceControlApiController::class, 'updatePolicy'])->name('api.v1.devices.policy');
             });
 

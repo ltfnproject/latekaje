@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Filament\Pages\DeviceMonitor;
 use App\Http\Controllers\Api\V1\Concerns\ChecksApiAccess;
 use App\Http\Controllers\Controller;
 use App\Models\DeviceClient;
 use App\Models\Location;
 use App\Models\Setting;
 use App\Services\ActivityLogger;
+use App\Services\DeviceAgentService;
+use App\Services\DeviceRealtimeBroadcaster;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -110,6 +113,9 @@ class DeviceControlApiController extends Controller
             $request->user(),
         );
 
+        DeviceRealtimeBroadcaster::sendDeviceCommand($deviceClient, 'unlock_updated', $deviceClient->activeUnlockPayload());
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('unlock_updated', $deviceClient->id);
+
         return response()->json([
             'ok' => true,
             'data' => $this->formatDevice($deviceClient),
@@ -138,6 +144,9 @@ class DeviceControlApiController extends Controller
             $prev,
             $request->user(),
         );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($deviceClient, 'unlock_cleared', null);
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('unlock_cleared', $deviceClient->id);
 
         return response()->json([
             'ok' => true,
@@ -196,6 +205,20 @@ class DeviceControlApiController extends Controller
             $request->user(),
         );
 
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $location->id,
+            action: 'unlock_updated',
+            unlock: [
+                'active' => true,
+                'mode' => $mode,
+                'borrower_name' => $borrowerName,
+                'borrower_group' => $borrowerGroup,
+                'note' => $note,
+                'until' => $until->toIso8601String(),
+            ],
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_unlock_updated');
+
         return response()->json([
             'ok' => true,
             'location' => ['id' => $location->id, 'key' => $location->key, 'label' => $location->label],
@@ -245,10 +268,336 @@ class DeviceControlApiController extends Controller
             $request->user(),
         );
 
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $location->id,
+            action: 'unlock_cleared',
+            unlock: null,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_unlock_cleared');
+
         return response()->json([
             'ok' => true,
             'location' => ['id' => $location->id, 'key' => $location->key, 'label' => $location->label],
             'affected_count' => $affected,
+        ]);
+    }
+
+    public function screenLock(Request $request, DeviceClient $deviceClient): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'devices:control')) {
+            return $denied;
+        }
+
+        $validated = $request->validate([
+            'message' => ['nullable', 'string', 'max:200'],
+            'minutes' => ['nullable', 'integer', 'min:1', 'max:240'],
+            'until' => ['nullable', 'date', 'after:now'],
+        ]);
+
+        $until = filled($validated['until'] ?? null)
+            ? Carbon::parse((string) $validated['until'])
+            : now()->addMinutes((int) ($validated['minutes'] ?? 30));
+
+        $message = filled($validated['message'] ?? null)
+            ? trim((string) $validated['message'])
+            : DeviceMonitor::DEFAULT_LOCK_MESSAGE;
+
+        $lockedBy = mb_substr(trim((string) ($request->user()?->name ?? 'API Pengelola')), 0, 100);
+
+        $deviceClient->update([
+            'screen_lock_until' => $until,
+            'screen_lock_message' => $message,
+            'screen_lock_by' => $lockedBy,
+        ]);
+
+        $deviceClient->refresh()->loadMissing(['assetItem.asset', 'assetItem.location']);
+        $label = $deviceClient->assetItem?->displayLabel() ?? "Device #{$deviceClient->id}";
+
+        ActivityLogger::log(
+            'api.device_screen_locked',
+            "Mengunci layar sementara via API untuk {$label} s/d {$until->format('d M Y H:i')}",
+            $deviceClient,
+            [
+                'screen_lock_until' => $until->toIso8601String(),
+                'screen_lock_message' => $message,
+                'screen_lock_by' => $lockedBy,
+            ],
+            $request->user(),
+        );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($deviceClient, 'screen_lock');
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('screen_lock', $deviceClient->id);
+
+        return response()->json([
+            'ok' => true,
+            'data' => $this->formatDevice($deviceClient),
+        ]);
+    }
+
+    public function clearScreenLock(Request $request, DeviceClient $deviceClient): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'devices:control')) {
+            return $denied;
+        }
+
+        $deviceClient->clearScreenLock();
+        $deviceClient->refresh()->loadMissing(['assetItem.asset', 'assetItem.location']);
+        $label = $deviceClient->assetItem?->displayLabel() ?? "Device #{$deviceClient->id}";
+
+        ActivityLogger::log(
+            'api.device_screen_unlocked',
+            "Membuka kunci layar sementara via API pada {$label}",
+            $deviceClient,
+            [],
+            $request->user(),
+        );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($deviceClient, 'screen_unlock');
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('screen_unlock', $deviceClient->id);
+
+        return response()->json([
+            'ok' => true,
+            'data' => $this->formatDevice($deviceClient),
+        ]);
+    }
+
+    public function forceLogout(Request $request, DeviceClient $deviceClient): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'devices:control')) {
+            return $denied;
+        }
+
+        $now = now();
+        $threshold = DeviceMonitor::offlineThresholdSeconds();
+        $isOffline = $deviceClient->last_seen_at === null
+            || $deviceClient->last_seen_at->lt($now->copy()->subSeconds($threshold));
+
+        $deviceClient->update([
+            'force_logout_at' => $now,
+            'unlock_mode' => null,
+            'unlock_borrower_name' => null,
+            'unlock_borrower_group' => null,
+            'unlock_note' => null,
+            'unlock_until' => null,
+        ]);
+
+        $closedSessions = $isOffline
+            ? DeviceAgentService::closeActiveSessionsAsForceLogout([$deviceClient->id], $now)
+            : 0;
+
+        $deviceClient->refresh()->loadMissing(['assetItem.asset', 'assetItem.location']);
+        $label = $deviceClient->assetItem?->displayLabel() ?? "Device #{$deviceClient->id}";
+
+        ActivityLogger::log(
+            'api.device_force_logout',
+            "Mengirim Logout Paksa via API ke {$label}".($closedSessions > 0 ? " (menutup {$closedSessions} sesi offline)" : ''),
+            $deviceClient,
+            [
+                'force_logout_at' => $now->toIso8601String(),
+                'was_offline' => $isOffline,
+                'closed_offline_sessions' => $closedSessions,
+            ],
+            $request->user(),
+        );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($deviceClient, 'force_logout', null);
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('force_logout', $deviceClient->id);
+
+        return response()->json([
+            'ok' => true,
+            'was_offline' => $isOffline,
+            'closed_offline_sessions' => $closedSessions,
+            'data' => $this->formatDevice($deviceClient),
+        ]);
+    }
+
+    public function roomScreenLock(Request $request): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'devices:control')) {
+            return $denied;
+        }
+
+        $validated = $request->validate([
+            'location_id' => ['required', 'integer', 'exists:locations,id'],
+            'message' => ['nullable', 'string', 'max:200'],
+            'minutes' => ['nullable', 'integer', 'min:1', 'max:240'],
+            'until' => ['nullable', 'date', 'after:now'],
+        ]);
+
+        $location = Location::query()->findOrFail((int) $validated['location_id']);
+        $until = filled($validated['until'] ?? null)
+            ? Carbon::parse((string) $validated['until'])
+            : now()->addMinutes((int) ($validated['minutes'] ?? 30));
+        $message = filled($validated['message'] ?? null)
+            ? trim((string) $validated['message'])
+            : DeviceMonitor::DEFAULT_LOCK_MESSAGE;
+        $lockedBy = mb_substr(trim((string) ($request->user()?->name ?? 'API Pengelola')), 0, 100);
+
+        $affected = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $location->id))
+            ->update([
+                'screen_lock_until' => $until,
+                'screen_lock_message' => $message,
+                'screen_lock_by' => $lockedBy,
+            ]);
+
+        ActivityLogger::log(
+            'api.device_room_screen_locked',
+            "Mengunci layar massal via API di {$location->label} ({$affected} PC aktif) s/d {$until->format('d M Y H:i')}",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+                'screen_lock_until' => $until->toIso8601String(),
+                'screen_lock_message' => $message,
+                'screen_lock_by' => $lockedBy,
+            ],
+            $request->user(),
+        );
+
+        $screenLockPayload = [
+            'active' => true,
+            'message' => $message,
+            'locked_by' => $lockedBy,
+            'until' => $until->toIso8601String(),
+        ];
+
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $location->id,
+            action: 'screen_lock',
+            screenLock: $screenLockPayload,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_screen_lock');
+
+        return response()->json([
+            'ok' => true,
+            'location' => ['id' => $location->id, 'key' => $location->key, 'label' => $location->label],
+            'affected_count' => $affected,
+            'screen_lock' => $screenLockPayload,
+        ]);
+    }
+
+    public function clearRoomScreenLock(Request $request): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'devices:control')) {
+            return $denied;
+        }
+
+        $validated = $request->validate([
+            'location_id' => ['required', 'integer', 'exists:locations,id'],
+        ]);
+
+        $location = Location::query()->findOrFail((int) $validated['location_id']);
+
+        $affected = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $location->id))
+            ->update([
+                'screen_lock_until' => null,
+                'screen_lock_message' => null,
+                'screen_lock_by' => null,
+            ]);
+
+        ActivityLogger::log(
+            'api.device_room_screen_unlocked',
+            "Membuka kunci layar massal via API di {$location->label} ({$affected} PC aktif)",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+            ],
+            $request->user(),
+        );
+
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $location->id,
+            action: 'screen_unlock',
+            screenLock: null,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_screen_unlock');
+
+        return response()->json([
+            'ok' => true,
+            'location' => ['id' => $location->id, 'key' => $location->key, 'label' => $location->label],
+            'affected_count' => $affected,
+        ]);
+    }
+
+    public function roomForceLogout(Request $request): JsonResponse
+    {
+        if ($denied = $this->denyUnlessScope($request, 'devices:control')) {
+            return $denied;
+        }
+
+        $validated = $request->validate([
+            'location_id' => ['required', 'integer', 'exists:locations,id'],
+        ]);
+
+        $location = Location::query()->findOrFail((int) $validated['location_id']);
+        $now = now();
+        $offlineCutoff = $now->copy()->subSeconds(DeviceMonitor::offlineThresholdSeconds());
+
+        $roomClients = DeviceClient::query()
+            ->where('is_active', true)
+            ->whereHas('assetItem', fn (Builder $q) => $q->where('location_id', $location->id))
+            ->get(['id', 'last_seen_at']);
+
+        $clientIds = $roomClients->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $offlineIds = $roomClients
+            ->filter(fn (DeviceClient $dc): bool => $dc->last_seen_at === null || $dc->last_seen_at->lt($offlineCutoff))
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $affected = $clientIds === []
+            ? 0
+            : DeviceClient::query()
+                ->whereIn('id', $clientIds)
+                ->update([
+                    'force_logout_at' => $now,
+                    'unlock_mode' => null,
+                    'unlock_borrower_name' => null,
+                    'unlock_borrower_group' => null,
+                    'unlock_note' => null,
+                    'unlock_until' => null,
+                ]);
+
+        $closedSessions = $offlineIds === []
+            ? 0
+            : DeviceAgentService::closeActiveSessionsAsForceLogout($offlineIds, $now);
+
+        ActivityLogger::log(
+            'api.device_room_force_logout',
+            "Mengirim Logout Paksa massal via API di {$location->label} ({$affected} PC aktif)",
+            null,
+            [
+                'location_id' => $location->id,
+                'location_label' => $location->label,
+                'affected_count' => $affected,
+                'closed_offline_sessions' => $closedSessions,
+                'force_logout_at' => $now->toIso8601String(),
+            ],
+            $request->user(),
+        );
+
+        DeviceRealtimeBroadcaster::sendRoomCommand(
+            locationId: $location->id,
+            action: 'force_logout',
+            screenLock: null,
+            forceLogoutAt: $now->toIso8601String(),
+            unlock: null,
+        );
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('room_force_logout');
+
+        return response()->json([
+            'ok' => true,
+            'location' => ['id' => $location->id, 'key' => $location->key, 'label' => $location->label],
+            'affected_count' => $affected,
+            'closed_offline_sessions' => $closedSessions,
+            'force_logout_at' => $now->toIso8601String(),
         ]);
     }
 
@@ -286,6 +635,9 @@ class DeviceControlApiController extends Controller
             $updates,
             $request->user(),
         );
+
+        DeviceRealtimeBroadcaster::sendDeviceCommand($deviceClient, 'policy_updated', $deviceClient->activeUnlockPayload());
+        DeviceRealtimeBroadcaster::notifyMonitorUpdated('policy_updated', $deviceClient->id);
 
         return response()->json([
             'ok' => true,
@@ -371,6 +723,8 @@ class DeviceControlApiController extends Controller
             'auth_mode_override' => $client->auth_mode_override,
             'effective_auth_mode' => $client->effectiveAuthMode(),
             'unlock' => $client->activeUnlockPayload(),
+            'screen_lock' => $client->activeScreenLockPayload(),
+            'force_logout_at' => $client->force_logout_at?->toIso8601String(),
             'hardware_alert' => $client->hardware_alert,
             'hardware_current' => $client->hardware_current,
         ];

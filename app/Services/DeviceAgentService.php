@@ -624,4 +624,36 @@ class DeviceAgentService
 
         return $result;
     }
+
+    /**
+     * Tutup sesi berstatus aktif pada perangkat offline sebagai Logout Paksa.
+     *
+     * @param  array<int, int>  $deviceClientIds
+     */
+    public static function closeActiveSessionsAsForceLogout(array $deviceClientIds, Carbon $now): int
+    {
+        if ($deviceClientIds === []) {
+            return 0;
+        }
+
+        $openSessions = DeviceUsageSession::query()
+            ->whereIn('device_client_id', $deviceClientIds)
+            ->whereNull('ended_at')
+            ->where('end_reason', DeviceUsageSession::END_REASON_ACTIVE)
+            ->get(['id', 'started_at']);
+
+        foreach ($openSessions as $session) {
+            $duration = $session->started_at !== null
+                ? max(0, (int) $session->started_at->diffInMinutes($now))
+                : 0;
+
+            $session->update([
+                'ended_at' => $now,
+                'duration_minutes' => $duration,
+                'end_reason' => DeviceUsageSession::END_REASON_FORCE_LOGOUT,
+            ]);
+        }
+
+        return $openSessions->count();
+    }
 }

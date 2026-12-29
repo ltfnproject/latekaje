@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Filament\Pages\DeviceMonitor;
 use App\Http\Controllers\Controller;
 use App\Models\DamageTicket;
 use App\Models\DeviceClient;
@@ -575,7 +576,8 @@ class DeviceAgentController extends Controller
 
         if (Setting::boolean('agent_tamper_wa_enabled', true) && Setting::boolean('gowa_enabled')) {
             $cooldownKey = "device_tamper_wa_cooldown:{$client->id}";
-            if (Cache::add($cooldownKey, true, now()->addMinutes(10))) {
+            $cooldownMinutes = DeviceMonitor::tamperWaCooldownMinutes();
+            if (Cache::add($cooldownKey, true, now()->addMinutes($cooldownMinutes))) {
                 if ($lastBorrowerName !== null) {
                     $detailParts = array_values(array_filter(
                         [$lastBorrowerGroup, $lastBorrowerCode],
@@ -644,7 +646,9 @@ class DeviceAgentController extends Controller
         $rawVersion = trim((string) ($request->header('X-Agent-Version') ?: $request->query('v', '')));
         $agentVersion = mb_substr(preg_replace('/[^0-9A-Za-z.\-_]/', '', $rawVersion) ?? '', 0, 32);
 
-        $needsLastSeen = $client->last_seen_at === null || $client->last_seen_at->lt(now()->subSeconds(20));
+        $thresholdSec = DeviceMonitor::offlineThresholdSeconds();
+        $presenceThrottleSec = min(20, max(10, intdiv($thresholdSec, 3)));
+        $needsLastSeen = $client->last_seen_at === null || $client->last_seen_at->lt(now()->subSeconds($presenceThrottleSec));
         $needsVersion = $agentVersion !== '' && $agentVersion !== (string) ($client->agent_version ?? '');
 
         if (! $needsLastSeen && ! $needsVersion) {

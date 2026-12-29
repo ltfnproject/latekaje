@@ -133,7 +133,13 @@
             @if ($activeTab === DeviceMonitor::TAB_DEVICES)
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.65rem;">
                     <span class="lk-dm-sub" style="margin:0;font-size:0.75rem;">
-                        {{ ! $anyModalOpen ? 'Live · Auto-refresh 15 dtk' : 'Auto-refresh dijeda' }}
+                        @if ($monitorPollSec === 0)
+                            Auto-refresh mati (Reverb / Manual)
+                        @elseif ($anyModalOpen)
+                            Auto-refresh dijeda
+                        @else
+                            Live · Auto-refresh {{ $monitorPollSec }} dtk
+                        @endif
                     </span>
                     <button type="button" wire:click="openRegisterModal" class="lk-dm-btn lk-dm-btn-primary">
                         + Daftarkan PC / Laptop
@@ -170,7 +176,7 @@
         {{-- ============================================================= --}}
         @if ($activeTab === DeviceMonitor::TAB_DEVICES)
             <div
-                @if (! $anyModalOpen) wire:poll.15s.visible @endif
+                @if (! $anyModalOpen && $monitorPollSec > 0) wire:poll.{{ $monitorPollSec }}s.visible @endif
                 style="display:flex;flex-direction:column;gap:1rem;"
             >
             <div class="lk-dm-kpi-grid">
@@ -507,7 +513,40 @@
         {{-- TAB 2: RIWAYAT PEMAKAIAN                                      --}}
         {{-- ============================================================= --}}
         @if ($activeTab === DeviceMonitor::TAB_SESSIONS)
+            @php
+                $usageReportQuery = array_filter([
+                    'date_from' => $sessionDateFrom,
+                    'date_to' => $sessionDateTo,
+                    'location_id' => $sessionLocationId,
+                    'device_client_id' => $sessionDeviceClientId,
+                    'borrower_group' => $sessionBorrowerGroup,
+                    'search' => trim($sessionSearch),
+                ], fn ($v): bool => $v !== null && $v !== '');
+            @endphp
             <div class="lk-dm-card">
+                <div class="lk-dm-card-head">
+                    <div>
+                        <h3 class="lk-dm-title">Riwayat &amp; Laporan Pemakaian PC / Laptop Lab</h3>
+                        <p class="lk-dm-sub">Cetak laporan resmi A4/F4 bertanda tangan 3 pihak atau ekspor Excel (.xlsx) mengikuti filter aktif di bawah.</p>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                        <a
+                            href="{{ route('reports.device-usage.print', $usageReportQuery) }}"
+                            target="_blank"
+                            rel="noopener"
+                            class="lk-dm-btn lk-dm-btn-primary"
+                        >
+                            🖨 Cetak Laporan (A4/F4)
+                        </a>
+                        <a
+                            href="{{ route('reports.device-usage.export-excel', $usageReportQuery) }}"
+                            class="lk-dm-btn"
+                        >
+                            📊 Export Excel (.xlsx)
+                        </a>
+                    </div>
+                </div>
+
                 <div class="lk-dm-filters">
                     <label class="lk-dm-field">
                         <span>Dari Tanggal</span>
@@ -821,6 +860,34 @@
                                 <span>Retensi Detail Log (30–730 hari)</span>
                                 <input type="number" min="30" max="730" wire:model="settingRetentionDays" class="lk-dm-input" />
                                 @error('settingRetentionDays') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Auto-Refresh Tab 1 Monitor</span>
+                                <select wire:model="settingMonitorPollSec" class="lk-dm-select">
+                                    @foreach ($monitorPollOptions as $pollSec => $pollLabel)
+                                        <option value="{{ $pollSec }}">{{ $pollLabel }}</option>
+                                    @endforeach
+                                </select>
+                                @error('settingMonitorPollSec') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Batas Deteksi Offline PC (30–600 detik)</span>
+                                <input type="number" min="30" max="600" wire:model="settingOfflineThresholdSec" class="lk-dm-input" />
+                                @error('settingOfflineThresholdSec') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Cooldown WA Anti-Tamper per PC (1–120 menit)</span>
+                                <input type="number" min="1" max="120" wire:model="settingTamperWaCooldownMin" class="lk-dm-input" />
+                                @error('settingTamperWaCooldownMin') <span class="lk-dm-err">{{ $message }}</span> @enderror
+                            </label>
+
+                            <label class="lk-dm-field">
+                                <span>Durasi Tampil Badge Anti-Tamper (1–168 jam)</span>
+                                <input type="number" min="1" max="168" wire:model="settingTamperBadgeHours" class="lk-dm-input" />
+                                @error('settingTamperBadgeHours') <span class="lk-dm-err">{{ $message }}</span> @enderror
                             </label>
 
                             <label class="lk-dm-field">
@@ -1436,7 +1503,7 @@
                     </label>
 
                     <div style="padding:0.65rem 0.85rem;border-radius:0.55rem;background:var(--lk-danger-soft);border:1px solid var(--lk-danger);color:var(--lk-danger-text);font-size:0.8rem;">
-                        Sesi PC yang sedang <strong>offline (&gt;60 detik)</strong> akan langsung ditutup di database dengan status <strong>Logout Paksa</strong>. PC yang online akan segera kembali ke layar Check-In.
+                        Sesi PC yang sedang <strong>offline (&gt;{{ $offlineThresholdSec }} detik)</strong> akan langsung ditutup di database dengan status <strong>Logout Paksa</strong>. PC yang online akan segera kembali ke layar Check-In.
                     </div>
 
                     <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
