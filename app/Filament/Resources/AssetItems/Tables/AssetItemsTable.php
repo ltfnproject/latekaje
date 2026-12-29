@@ -491,9 +491,13 @@ class AssetItemsTable
                         ->label(__('units.print_selected_qr'))
                         ->icon('heroicon-o-qr-code')
                         ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
-                        ->action(fn (Collection $records) => redirect()->away(
-                            route('print.qr', ['ids' => $records->pluck('id')->implode(',')])
-                        ))
+                        ->action(function (Collection $records) {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            return redirect()->away(
+                                route('print.qr', ['ids' => $records->pluck('id')->implode(',')])
+                            );
+                        })
                         ->deselectRecordsAfterCompletion(),
                     BulkAction::make('markBulkPrinted')
                         ->label(__('units.mark_printed'))
@@ -501,6 +505,8 @@ class AssetItemsTable
                         ->color('success')
                         ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
                         ->action(function (Collection $records): void {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
                             $ids = $records->pluck('id')->all();
                             $updated = AssetItem::whereIn('id', $ids)->update([
                                 'qr_printed_at' => now(),
@@ -526,6 +532,8 @@ class AssetItemsTable
                         ->color('warning')
                         ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
                         ->action(function (Collection $records): void {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
                             $ids = $records->pluck('id')->all();
                             $updated = AssetItem::whereIn('id', $ids)->update(['qr_printed_at' => null]);
 
@@ -538,6 +546,7 @@ class AssetItemsTable
                     BulkAction::make('pindahRuanganMassal')
                         ->label(__('units.move_room'))
                         ->icon('heroicon-o-map-pin')
+                        ->visible(fn (): bool => auth()->user() !== null && (bool) auth()->user()->is_active && ! auth()->user()->isBorrower())
                         ->form([
                             Select::make('location_id')
                                 ->label(__('units.target_location_label'))
@@ -552,7 +561,10 @@ class AssetItemsTable
                             if (filled($data['storage_spot'] ?? null)) {
                                 $update['storage_spot'] = trim((string) $data['storage_spot']);
                             }
-                            $records->each->update($update);
+                            foreach ($records as $record) {
+                                abort_unless(Gate::allows('update', $record), 403);
+                                $record->update($update);
+                            }
                         })
                         ->deselectRecordsAfterCompletion(),
                     BulkAction::make('reassignBatchBulk')

@@ -16,6 +16,10 @@ class EditAssetItem extends EditRecord
 
     protected function mutateFormDataBeforeFill(array $data): array
     {
+        if (! auth()->user()?->canViewFinancials()) {
+            unset($data['purchase_price']);
+        }
+
         $existing = is_array($data['extra_specs'] ?? null) ? $data['extra_specs'] : [];
 
         $data['extra_specs'] = [

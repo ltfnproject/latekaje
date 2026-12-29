@@ -277,9 +277,13 @@ class AssetItemsRelationManager extends RelationManager
                         ->label('Cetak QR Terpilih')
                         ->icon('heroicon-o-qr-code')
                         ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
-                        ->action(fn (Collection $records) => redirect()->away(
-                            route('print.qr', ['ids' => $records->pluck('id')->implode(',')])
-                        ))
+                        ->action(function (Collection $records) {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            return redirect()->away(
+                                route('print.qr', ['ids' => $records->pluck('id')->implode(',')])
+                            );
+                        })
                         ->deselectRecordsAfterCompletion(),
 
                     BulkAction::make('markBulkPrinted')

@@ -112,6 +112,8 @@ class EditProcurement extends EditRecord
                 ->visible(fn (): bool => ! $this->record->isGenerated())
                 ->requiresConfirmation()
                 ->action(function (): void {
+                    abort_unless(Gate::allows('update', $this->record), 403);
+
                     try {
                         $result = ProcurementService::generateInventory($this->record);
                         Notification::make()
@@ -138,6 +140,8 @@ class EditProcurement extends EditRecord
                 ->modalHeading(fn (): string => "Reset Generate Batch {$this->record->batch_code}?")
                 ->modalDescription('Seluruh unit satuan, tambahan stok wadah massal, dan tambahan stok BHP yang dibuat oleh batch ini akan dihapus/dikembalikan ke status draft. Untuk sekadar mengubah harga, rak, SN, atau jumlah tanpa menghapus QR lama, cukup edit langsung di form lalu klik Simpan.')
                 ->action(function (): void {
+                    abort_unless(Gate::allows('delete', $this->record), 403);
+
                     try {
                         $res = ProcurementService::rollbackGeneration($this->record);
                         Notification::make()
@@ -170,6 +174,8 @@ class EditProcurement extends EditRecord
                     return "Membatalkan batch ini akan menghapus {$unitCount} unit fisik satuan, mengurangi tambahan stok wadah massal, mengembalikan {$consumableQty} stok Bahan Habis Pakai, dan menghapus foto kedatangan. Lanjutkan?";
                 })
                 ->action(function (): void {
+                    abort_unless(Gate::allows('delete', $this->record), 403);
+
                     try {
                         $res = ProcurementService::cancelAndDelete($this->record);
                         Notification::make()

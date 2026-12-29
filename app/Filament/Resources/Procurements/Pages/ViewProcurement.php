@@ -42,6 +42,8 @@ class ViewProcurement extends ViewRecord
                 ->modalHeading(fn (): string => "Pindahkan / Salin Foto — {$this->record->batch_code}")
                 ->schema(fn (): array => ProcurementResource::transferPhotosFormSchema($this->record))
                 ->action(function (array $data): void {
+                    abort_unless(GovernanceService::canManageProcurements(auth()->user()), 403);
+
                     if (ProcurementResource::handleTransferPhotosAction($this->record, $data)) {
                         $this->record->refresh();
                         $this->fillForm();
@@ -61,6 +63,8 @@ class ViewProcurement extends ViewRecord
                 ->modalHeading(fn (): string => "Reset Generate Batch {$this->record->batch_code}?")
                 ->modalDescription('Seluruh unit satuan, tambahan stok wadah massal, dan tambahan stok BHP yang dibuat oleh batch ini akan dihapus/dikembalikan ke status draft. Untuk sekadar mengubah harga, rak, SN, atau jumlah tanpa menghapus QR lama, cukup gunakan tombol Ubah.')
                 ->action(function (): void {
+                    abort_unless(Gate::allows('delete', $this->record), 403);
+
                     try {
                         $res = ProcurementService::rollbackGeneration($this->record);
                         Notification::make()
@@ -94,6 +98,8 @@ class ViewProcurement extends ViewRecord
                     return "Batch ini akan dihapus beserta {$unitCount} unit fisik satuan, tambahan stok wadah massal, {$consumableQty} stok Bahan Habis Pakai, dan foto kedatangannya. Tindakan ini tidak dapat dibatalkan.";
                 })
                 ->action(function (): void {
+                    abort_unless(Gate::allows('delete', $this->record), 403);
+
                     try {
                         $res = ProcurementService::cancelAndDelete($this->record);
                         Notification::make()

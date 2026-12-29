@@ -11,6 +11,15 @@ class EditDamageTicket extends EditRecord
 {
     protected static string $resource = DamageTicketResource::class;
 
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        if (! auth()->user()?->canViewFinancials()) {
+            unset($data['repair_cost']);
+        }
+
+        return $data;
+    }
+
     protected function mutateFormDataBeforeSave(array $data): array
     {
         if (! auth()->user()?->canViewFinancials()) {

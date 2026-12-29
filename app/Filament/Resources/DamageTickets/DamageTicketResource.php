@@ -331,7 +331,10 @@ class DamageTicketResource extends Resource
                             ->visible(fn (): bool => (bool) auth()->user()?->canViewFinancials()),
                     ])
                     ->action(function (DamageTicket $record, array $data): void {
-                        $cost = isset($data['repair_cost']) && $data['repair_cost'] !== ''
+                        $user = auth()->user();
+                        abort_unless($user !== null && (bool) $user->can('update', $record), 403);
+
+                        $cost = $user->canViewFinancials() && isset($data['repair_cost']) && $data['repair_cost'] !== ''
                             ? (int) $data['repair_cost']
                             : null;
 
@@ -339,7 +342,7 @@ class DamageTicketResource extends Resource
                             $record,
                             (string) ($data['resolution_note'] ?? ''),
                             $cost,
-                            auth()->user(),
+                            $user,
                         );
 
                         Notification::make()
@@ -366,7 +369,7 @@ class DamageTicketResource extends Resource
                     ])
                     ->action(function (DamageTicket $record, array $data): void {
                         $user = auth()->user();
-                        abort_unless($user !== null, 403);
+                        abort_unless($user !== null && (bool) $user->can('retire', $record), 403);
 
                         DamageTicketService::markAsRetired(
                             $record,

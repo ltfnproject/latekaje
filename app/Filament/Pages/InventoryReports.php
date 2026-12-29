@@ -98,16 +98,22 @@ class InventoryReports extends Page
 
     public function setTab(string $tab): void
     {
+        abort_unless(InventoryReportService::canAccessReports(auth()->user()), 403);
+
         $this->activeTab = InventoryReportService::clampTab($tab, auth()->user());
     }
 
     public function updatedActiveTab(string $value): void
     {
+        abort_unless(InventoryReportService::canAccessReports(auth()->user()), 403);
+
         $this->activeTab = InventoryReportService::clampTab($value, auth()->user());
     }
 
     public function selectKirLocation(int $locationId): void
     {
+        abort_unless(InventoryReportService::canAccessReports(auth()->user()), 403);
+
         if (Location::query()->whereKey($locationId)->exists()) {
             $this->kirLocationId = $locationId;
         }
@@ -116,6 +122,8 @@ class InventoryReports extends Page
 
     public function applyPeriodPreset(string $preset): void
     {
+        abort_unless(InventoryReportService::canAccessReports(auth()->user()), 403);
+
         $now = now();
 
         if ($preset === 'month') {

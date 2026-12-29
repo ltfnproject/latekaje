@@ -145,7 +145,12 @@ class DamageTicketService
             ]);
         }
 
-        return DB::transaction(function () use ($ticket, $resolutionNote, $repairCost, $actor): DamageTicket {
+        $resolvedActor = $actor ?? auth()->user();
+        $safeRepairCost = ($resolvedActor === null || $resolvedActor->canViewFinancials())
+            ? $repairCost
+            : null;
+
+        return DB::transaction(function () use ($ticket, $resolutionNote, $safeRepairCost, $actor): DamageTicket {
             /** @var DamageTicket $locked */
             $locked = DamageTicket::lockForUpdate()->findOrFail($ticket->id);
 
@@ -159,7 +164,7 @@ class DamageTicketService
                 'status' => DamageTicket::STATUS_RESOLVED,
                 'assigned_to' => $locked->assigned_to ?? $actor?->id,
                 'resolution_note' => $resolutionNote,
-                'repair_cost' => $repairCost !== null ? max(0, $repairCost) : $locked->repair_cost,
+                'repair_cost' => $safeRepairCost !== null ? max(0, $safeRepairCost) : $locked->repair_cost,
                 'resolved_at' => now(),
             ]);
 

@@ -61,6 +61,8 @@ class ScanLookup extends Page
 
     public function mount(): void
     {
+        abort_unless(self::canAccess(), 403);
+
         $initial = trim((string) request()->query('code', ''));
         if ($initial !== '') {
             $this->codeInput = $initial;
@@ -70,6 +72,8 @@ class ScanLookup extends Page
 
     public function lookupCode(?string $override = null): void
     {
+        abort_unless(self::canAccess(), 403);
+
         $raw = trim((string) ($override ?? $this->codeInput));
         $this->errorMessage = '';
         $this->result = null;
@@ -179,6 +183,8 @@ class ScanLookup extends Page
 
     public function clearResult(): void
     {
+        abort_unless(self::canAccess(), 403);
+
         $this->codeInput = '';
         $this->errorMessage = '';
         $this->result = null;

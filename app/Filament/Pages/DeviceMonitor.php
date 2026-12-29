@@ -267,7 +267,9 @@ class DeviceMonitor extends Page
         $this->sessionDateFrom = now()->subDays(7)->format('Y-m-d');
         $this->sessionDateTo = now()->format('Y-m-d');
 
-        $this->loadGlobalSettings();
+        if (DeviceAgentReleaseService::canManageSensitive(auth()->user())) {
+            $this->loadGlobalSettings();
+        }
     }
 
     public function setTab(string $tab): void

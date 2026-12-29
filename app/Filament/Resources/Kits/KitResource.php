@@ -278,13 +278,17 @@ class KitResource extends Resource
                         ->label('Cetak QR Terpilih')
                         ->icon('heroicon-o-qr-code')
                         ->visible(fn (): bool => Gate::allows('print', AssetItem::class))
-                        ->action(fn (Collection $records) => redirect()->away(
-                            route('print.qr', [
-                                'type' => 'kit',
-                                'ids' => $records->pluck('id')->implode(','),
-                                'preset' => 'medium_24',
-                            ])
-                        ))
+                        ->action(function (Collection $records) {
+                            abort_unless(Gate::allows('print', AssetItem::class), 403);
+
+                            return redirect()->away(
+                                route('print.qr', [
+                                    'type' => 'kit',
+                                    'ids' => $records->pluck('id')->implode(','),
+                                    'preset' => 'medium_24',
+                                ])
+                            );
+                        })
                         ->deselectRecordsAfterCompletion(),
 
                     BulkAction::make('markBulkPrinted')

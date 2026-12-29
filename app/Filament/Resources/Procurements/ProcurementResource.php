@@ -194,6 +194,13 @@ class ProcurementResource extends Resource
                     Repeater::make('items')
                         ->label('Rincian Aset')
                         ->relationship()
+                        ->mutateRelationshipDataBeforeFillUsing(function (array $data): array {
+                            if (! auth()->user()?->canViewFinancials()) {
+                                unset($data['unit_price']);
+                            }
+
+                            return $data;
+                        })
                         ->defaultItems(1)
                         ->minItems(0)
                         ->addActionLabel('+ Tambah Baris Aset')
@@ -331,6 +338,13 @@ class ProcurementResource extends Resource
                     Repeater::make('consumableItems')
                         ->label('Rincian Bahan Habis Pakai')
                         ->relationship()
+                        ->mutateRelationshipDataBeforeFillUsing(function (array $data): array {
+                            if (! auth()->user()?->canViewFinancials()) {
+                                unset($data['unit_price']);
+                            }
+
+                            return $data;
+                        })
                         ->defaultItems(0)
                         ->minItems(0)
                         ->addActionLabel('+ Tambah Baris Bahan Habis Pakai')
