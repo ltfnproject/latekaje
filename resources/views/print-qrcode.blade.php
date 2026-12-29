@@ -782,7 +782,7 @@
                                 </div>
                                 <div class="body-row">
                                     <div class="qr-svg">
-                                        {!! QrCode::size($qrSize)->margin(0)->errorCorrection('M')->generate($label['code']) !!}
+                                        {!! \App\Services\QrCodeSvgService::generate((string) $label['code'], (int) $qrSize, 'M') !!}
                                     </div>
                                     <div class="txt">
                                         <div class="code">{{ $label['code'] }}</div>
@@ -816,7 +816,7 @@
 
                         @foreach ($labels as $label)
                             @php
-                                $qrSvg = (string) QrCode::size($qrSize)->margin(0)->errorCorrection('M')->generate($label['code']);
+                                $qrSvg = \App\Services\QrCodeSvgService::generate((string) $label['code'], (int) $qrSize, 'M');
                                 $shortCode = preg_replace('/^TJKT-/', '', (string) $label['code']);
                             @endphp
                             <div class="{{ $isSheetMode ? 'ptouch-sheet-item' : 'thermal-item-wrap' }}" data-label-id="{{ $label['id'] }}">
