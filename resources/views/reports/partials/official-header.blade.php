@@ -1,6 +1,6 @@
 <header class="kop-header">
-    @if (file_exists(public_path('images/logo.png')))
-        <img src="{{ asset('images/logo.png') }}" alt="Logo Sekolah" class="kop-logo">
+    @if (file_exists(public_path('images/logo-tjkt-smkw9.png')))
+        <img src="{{ asset('images/logo-tjkt-smkw9.png') }}" alt="Logo TJKT SMK Walisongo Pecangaan" class="kop-logo">
     @endif
     <div class="kop-text">
         <p class="kop-school">{{ $signatories['report_school_name'] }}</p>

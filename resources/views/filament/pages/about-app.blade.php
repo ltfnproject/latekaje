@@ -3,7 +3,9 @@
         {{-- 1. HERO IDENTITAS APLIKASI & PERAN AKTIF --}}
         <div class="lk-card lk-about-hero">
             <div class="lk-about-brand">
-                <img src="/images/logo.png" alt="Logo LATEKAJE" class="lk-about-logo" />
+                <span class="lk-about-logo-halo">
+                    <img src="/images/logo-tjkt-smkw9-sm.png?v=2" alt="Logo TJKT SMK Walisongo Pecangaan" class="lk-about-logo" />
+                </span>
                 <div>
                     <div class="lk-about-badges">
                         <span class="lk-pill lk-pill-amber">{{ __('common.about_version', ['version' => \App\Filament\Pages\AboutApp::APP_VERSION]) }}</span>

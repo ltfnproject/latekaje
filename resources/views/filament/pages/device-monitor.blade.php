@@ -76,7 +76,7 @@
         }
         .lk-dm-badge-success { background: var(--lk-success-soft); color: var(--lk-success-text); }
         .lk-dm-badge-info { background: var(--lk-info-soft); color: var(--lk-info-text); }
-        .lk-dm-badge-amber { background: var(--lk-primary-soft); color: var(--lk-primary-text); }
+        .lk-dm-badge-amber { background: var(--lk-amber-soft); color: var(--lk-amber-text); border: 1px solid var(--lk-amber-border); }
         .lk-dm-badge-warning { background: #fef08a; color: #854d0e; border: 1px solid #facc15; }
         .dark .lk-dm-badge-warning { background: rgba(250, 204, 21, 0.22); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.55); }
         .lk-dm-badge-danger { background: var(--lk-danger-soft); color: var(--lk-danger-text); }

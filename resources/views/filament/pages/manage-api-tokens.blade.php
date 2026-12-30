@@ -64,7 +64,7 @@
             font-size: 0.7rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             background: var(--lk-info-soft); color: var(--lk-info-text);
         }
-        .lk-api-badge-amber { background: var(--lk-primary-soft); color: var(--lk-primary-text); }
+        .lk-api-badge-amber { background: var(--lk-amber-soft); color: var(--lk-amber-text); }
         .lk-api-badge-danger { background: var(--lk-danger-soft); color: var(--lk-danger-text); }
         .lk-api-empty { text-align: center; color: var(--lk-text-muted); padding: 1.5rem 0.75rem; font-size: 0.85rem; }
     </style>

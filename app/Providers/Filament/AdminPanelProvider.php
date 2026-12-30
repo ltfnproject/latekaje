@@ -31,13 +31,14 @@ class AdminPanelProvider extends PanelProvider
             ->path('admin')
             ->login(\App\Filament\Auth\Login::class)
             ->profile()
-            ->brandLogo('/images/logo.png')
-            ->brandLogoHeight('2.8rem')
-            ->favicon('/images/favicon.png')
+            ->brandName('LATEKAJE · Inventaris TJKT')
+            ->brandLogo(fn () => view('filament.components.brand-logo'))
+            ->brandLogoHeight('2.6rem')
+            ->favicon('/images/favicon.png?v=2')
             ->darkMode(true)
-            ->defaultThemeMode(ThemeMode::System)
+            ->defaultThemeMode(ThemeMode::Light)
             ->colors([
-                'primary' => Color::Amber,
+                'primary' => Color::Emerald,
             ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
@@ -89,7 +90,7 @@ class AdminPanelProvider extends PanelProvider
 
                     return '<script>window.LATEKAJE_SCAN=' . $scan . ';</script>'
                         . <<<'HTML'
-                    <link rel="stylesheet" href="/css/latekaje.css?v=9" />
+                    <link rel="stylesheet" href="/css/latekaje.css?v=10" />
                     <script src="/js/vendor/html5-qrcode.min.js?v=2.3.8"></script>
                     <style>
                     #reader-loan-inline, #reader-table-return, #reader-checkout-cart, #reader-return-partial, #reader-scan-lookup, #reader-stock-opname { background: #000; }

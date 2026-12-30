@@ -9,11 +9,14 @@
     --lk-text: #111827;
     --lk-text-muted: #6b7280;
     --lk-text-subtle: #9ca3af;
-    --lk-primary: #d97706;
-    --lk-primary-hover: #b45309;
-    --lk-primary-soft: #fef3c7;
-    --lk-primary-border: #fbbf24;
-    --lk-primary-text: #92400e;
+    --lk-primary: #059669;
+    --lk-primary-hover: #047857;
+    --lk-primary-soft: #d1fae5;
+    --lk-primary-border: #34d399;
+    --lk-primary-text: #065f46;
+    --lk-amber-soft: #fef3c7;
+    --lk-amber-border: #fbbf24;
+    --lk-amber-text: #92400e;
     --lk-info-soft: #e0f2fe;
     --lk-info-text: #075985;
     --lk-success-soft: #dcfce7;
@@ -37,11 +40,14 @@
     --lk-text: #f4f4f5;
     --lk-text-muted: #a1a1aa;
     --lk-text-subtle: #71717a;
-    --lk-primary: #f59e0b;
-    --lk-primary-hover: #d97706;
-    --lk-primary-soft: rgba(245, 158, 11, 0.16);
-    --lk-primary-border: rgba(245, 158, 11, 0.45);
-    --lk-primary-text: #fcd34d;
+    --lk-primary: #10b981;
+    --lk-primary-hover: #059669;
+    --lk-primary-soft: rgba(16, 185, 129, 0.16);
+    --lk-primary-border: rgba(52, 211, 153, 0.45);
+    --lk-primary-text: #6ee7b7;
+    --lk-amber-soft: rgba(245, 158, 11, 0.16);
+    --lk-amber-border: rgba(245, 158, 11, 0.45);
+    --lk-amber-text: #fcd34d;
     --lk-info-soft: rgba(56, 189, 248, 0.16);
     --lk-info-text: #7dd3fc;
     --lk-success-soft: rgba(34, 197, 94, 0.16);
@@ -58,7 +64,79 @@
 
 /* 1. Brand logo & Tombol aksi rata kanan (ramah jempol) */
 .fi-logo {
+    display: inline-flex;
+    align-items: center;
     border-radius: 0.5rem;
+}
+.lk-brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    line-height: 1.15;
+    text-decoration: none;
+}
+.lk-brand-halo {
+    width: 2.35rem;
+    height: 2.35rem;
+    border-radius: 9999px;
+    background: #ffffff;
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14), 0 0 0 2px var(--lk-primary-soft);
+}
+.dark .lk-brand-halo {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(16, 185, 129, 0.35);
+}
+.lk-brand-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 9999px;
+    display: block;
+}
+.lk-brand-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    text-align: left;
+}
+.lk-brand-name {
+    font-size: 0.98rem;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    color: var(--lk-text);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+}
+.lk-brand-ver {
+    font-size: 0.66rem;
+    font-weight: 700;
+    padding: 0.08rem 0.38rem;
+    border-radius: 0.35rem;
+    background: var(--lk-primary-soft);
+    color: var(--lk-primary-text);
+}
+.lk-brand-sub {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--lk-text-muted);
+    white-space: nowrap;
+}
+.fi-simple-header .fi-logo {
+    height: auto !important;
+}
+.fi-simple-header .lk-brand-halo {
+    width: 2.85rem;
+    height: 2.85rem;
+}
+.fi-simple-header .lk-brand-name {
+    font-size: 1.15rem;
 }
 .fi-header-actions-ctn {
     display: flex;
@@ -128,9 +206,9 @@
     line-height: 1.25;
 }
 .lk-pill-amber {
-    background: var(--lk-primary-soft);
-    color: var(--lk-primary-text);
-    border: 1px solid var(--lk-primary-border);
+    background: var(--lk-amber-soft);
+    color: var(--lk-amber-text);
+    border: 1px solid var(--lk-amber-border);
 }
 .lk-pill-info {
     background: var(--lk-info-soft);
@@ -493,9 +571,9 @@
     color: var(--lk-info-text);
 }
 .lk-alert-warning {
-    background: var(--lk-primary-soft);
-    color: var(--lk-primary-text);
-    border: 1px solid var(--lk-primary-border);
+    background: var(--lk-amber-soft);
+    color: var(--lk-amber-text);
+    border: 1px solid var(--lk-amber-border);
 }
 .lk-empty-cart {
     text-align: center;
@@ -748,15 +826,27 @@
         flex-direction: column;
     }
 }
-.lk-about-logo {
-    width: 3.75rem;
-    height: 3.75rem;
-    object-fit: contain;
-    border-radius: 0.75rem;
-    background: var(--lk-surface-alt);
-    border: 1px solid var(--lk-border-subtle);
-    padding: 0.35rem;
+.lk-about-logo-halo {
+    width: 4.1rem;
+    height: 4.1rem;
+    border-radius: 9999px;
+    background: #ffffff;
+    padding: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14), 0 0 0 2px var(--lk-primary-soft);
+}
+.dark .lk-about-logo-halo {
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(16, 185, 129, 0.35);
+}
+.lk-about-logo {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 9999px;
+    display: block;
 }
 .lk-about-badges {
     display: flex;
@@ -1038,8 +1128,8 @@
     gap: 0.2rem;
 }
 .lk-borrower-stat.is-warning {
-    border-color: var(--lk-primary-border);
-    background: var(--lk-primary-soft);
+    border-color: var(--lk-amber-border);
+    background: var(--lk-amber-soft);
 }
 .lk-borrower-stat.is-info {
     background: var(--lk-info-soft);

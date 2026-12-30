@@ -33,7 +33,7 @@
         .lk-so-kpi-label { font-size: 0.76rem; color: var(--lk-text-muted); font-weight: 600; }
         .lk-so-kpi-val { font-size: 1.55rem; font-weight: 800; margin-top: 0.15rem; color: var(--lk-text); }
         .lk-so-kpi-val.is-success { color: var(--lk-success-text); }
-        .lk-so-kpi-val.is-amber { color: var(--lk-primary-text); }
+        .lk-so-kpi-val.is-amber { color: var(--lk-amber-text); }
         .lk-so-kpi-val.is-danger { color: var(--lk-danger-text); }
         .lk-so-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
         .lk-so-tab {
@@ -64,7 +64,7 @@
         }
         .lk-so-badge-success { background: var(--lk-success-soft); color: var(--lk-success-text); }
         .lk-so-badge-info { background: var(--lk-info-soft); color: var(--lk-info-text); }
-        .lk-so-badge-amber { background: var(--lk-primary-soft); color: var(--lk-primary-text); }
+        .lk-so-badge-amber { background: var(--lk-amber-soft); color: var(--lk-amber-text); }
         .lk-so-badge-danger { background: var(--lk-danger-soft); color: var(--lk-danger-text); }
         .lk-so-badge-muted { background: var(--lk-surface-alt); color: var(--lk-text-muted); border: 1px solid var(--lk-border-subtle); }
         .lk-so-code {
@@ -76,7 +76,7 @@
             border: 1px solid var(--lk-border);
         }
         .lk-so-banner-success { background: var(--lk-success-soft); border-color: var(--lk-success-text); color: var(--lk-success-text); }
-        .lk-so-banner-warning { background: var(--lk-primary-soft); border-color: var(--lk-primary); color: var(--lk-primary-text); }
+        .lk-so-banner-warning { background: var(--lk-amber-soft); border-color: var(--lk-amber-border); color: var(--lk-amber-text); }
         .lk-so-banner-danger { background: var(--lk-danger-soft); border-color: var(--lk-danger); color: var(--lk-danger-text); }
         .lk-so-banner-info { background: var(--lk-info-soft); border-color: var(--lk-info-text); color: var(--lk-info-text); }
         .lk-so-table-wrap { width: 100%; overflow-x: auto; }

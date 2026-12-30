@@ -126,6 +126,7 @@
         width: 58px;
         height: 58px;
         object-fit: contain;
+        border-radius: 9999px;
         flex-shrink: 0;
     }
 
