@@ -304,6 +304,8 @@ namespace LatekajeAgent
                     return;
                 }
 
+                ServerClock.SyncFromIso(cmd.ServerTime);
+
                 string action = cmd.Action.Trim().ToLowerInvariant();
                 switch (action)
                 {
@@ -368,7 +370,11 @@ namespace LatekajeAgent
                 ApplyScreenLockPolicy();
 
                 RefreshTrayUi();
-                if (!closedForUnlock && _openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                if (!closedForUnlock &&
+                    !IsScreenLockOpen() &&
+                    _openCheckInForm != null &&
+                    !_openCheckInForm.IsDisposed &&
+                    _openCheckInForm.Visible)
                 {
                     _openCheckInForm.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: false);
                 }
@@ -430,6 +436,15 @@ namespace LatekajeAgent
 
             if (lockActive && !bypassed && lockPolicy != null)
             {
+                if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
+                {
+                    _openCheckInForm.TopMost = false;
+                    if (_openCheckInForm.Visible)
+                    {
+                        _openCheckInForm.Hide();
+                    }
+                }
+
                 if (_openScreenLockForm == null || _openScreenLockForm.IsDisposed)
                 {
                     var lockForm = new ScreenLockForm(_db, _device, _policy, lockPolicy, _activeSession);
@@ -456,6 +471,9 @@ namespace LatekajeAgent
                         {
                             if (_openCheckInForm != null && !_openCheckInForm.IsDisposed)
                             {
+                                _openCheckInForm.TopMost = true;
+                                _openCheckInForm.Show();
+                                _openCheckInForm.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: false);
                                 _openCheckInForm.Activate();
                                 _openCheckInForm.BringToFront();
                             }
@@ -474,6 +492,7 @@ namespace LatekajeAgent
                     };
 
                     _openScreenLockForm = lockForm;
+                    lockForm.TopMost = true;
                     lockForm.Show();
                     lockForm.Activate();
                     lockForm.BringToFront();
@@ -481,6 +500,8 @@ namespace LatekajeAgent
                 else
                 {
                     _openScreenLockForm.UpdateLockState(_policy, lockPolicy, _activeSession);
+                    _openScreenLockForm.TopMost = true;
+                    _openScreenLockForm.BringToFront();
                 }
             }
             else if (_openScreenLockForm != null && !_openScreenLockForm.IsDisposed)
@@ -540,7 +561,13 @@ namespace LatekajeAgent
         {
             _uiContext.Post(_ =>
             {
-                _openCheckInForm?.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: true);
+                if (!IsScreenLockOpen() &&
+                    _openCheckInForm != null &&
+                    !_openCheckInForm.IsDisposed &&
+                    _openCheckInForm.Visible)
+                {
+                    _openCheckInForm.RefreshState(_device, _policy, _syncManager.IsOnline, reloadDirectory: true);
+                }
             }, null);
         }
 
@@ -549,7 +576,13 @@ namespace LatekajeAgent
             _uiContext.Post(_ =>
             {
                 RefreshTrayUi();
-                _openCheckInForm?.RefreshState(_device, _policy, online, reloadDirectory: false);
+                if (!IsScreenLockOpen() &&
+                    _openCheckInForm != null &&
+                    !_openCheckInForm.IsDisposed &&
+                    _openCheckInForm.Visible)
+                {
+                    _openCheckInForm.RefreshState(_device, _policy, online, reloadDirectory: false);
+                }
             }, null);
         }
 
@@ -631,6 +664,12 @@ namespace LatekajeAgent
 
         private void ShowCheckInPopup(bool forceForSwitchUser = false)
         {
+            if (IsScreenLockOpen() ||
+                (_policy.ScreenLock?.IsCurrentlyActive() == true && !IsLockBypassed(_policy.ScreenLock)))
+            {
+                return;
+            }
+
             if (!forceForSwitchUser && (_policy.Unlock?.IsCurrentlyActive() == true || _activeSession != null))
             {
                 return;

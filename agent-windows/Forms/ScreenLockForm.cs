@@ -332,6 +332,7 @@ namespace LatekajeAgent.Forms
             _activeSession = activeSession;
             ApplyLockData();
             LayoutControls();
+            TopMost = true;
             BringToFront();
         }
 
@@ -348,6 +349,7 @@ namespace LatekajeAgent.Forms
                 return;
             }
 
+            _tickTimer.Stop();
             _allowClose = true;
             Close();
         }
@@ -363,9 +365,13 @@ namespace LatekajeAgent.Forms
                 ? $"Dikunci oleh: {_screenLock.LockedBy.Trim()}"
                 : "Dikunci oleh Toolman / Admin TJKT";
 
-            if (!DateTimeOffset.TryParse(_screenLock.Until, out _untilUtc))
+            if (DateTimeOffset.TryParse(_screenLock.Until, out DateTimeOffset parsedUntil))
             {
-                _untilUtc = DateTimeOffset.UtcNow;
+                _untilUtc = parsedUntil.ToUniversalTime();
+            }
+            else
+            {
+                _untilUtc = ServerClock.UtcNow;
             }
 
             if (_activeSession != null)
@@ -404,11 +410,11 @@ namespace LatekajeAgent.Forms
 
         private void UpdateClockAndCountdown()
         {
-            DateTime now = DateTime.Now;
+            DateTime now = ServerClock.UtcNow.ToLocalTime().DateTime;
             _lblClockTime.Text = now.ToString("HH:mm", CultureInfo.InvariantCulture);
             _lblClockDate.Text = now.ToString("dddd, dd MMMM yyyy", new CultureInfo("id-ID"));
 
-            TimeSpan remaining = _untilUtc - DateTimeOffset.UtcNow;
+            TimeSpan remaining = _untilUtc - ServerClock.UtcNow;
             if (remaining <= TimeSpan.Zero)
             {
                 _lblCountdown.Text = "Sisa waktu: 00:00";
@@ -418,9 +424,14 @@ namespace LatekajeAgent.Forms
                 return;
             }
 
-            string formatted = remaining.TotalHours >= 1
-                ? $"{(int)remaining.TotalHours:D2}:{remaining.Minutes:D2}:{remaining.Seconds:D2}"
-                : $"{remaining.Minutes:D2}:{remaining.Seconds:D2}";
+            int totalSeconds = Math.Max(0, (int)Math.Ceiling(remaining.TotalSeconds));
+            int hours = totalSeconds / 3600;
+            int minutes = (totalSeconds % 3600) / 60;
+            int seconds = totalSeconds % 60;
+
+            string formatted = hours >= 1
+                ? $"{hours:D2}:{minutes:D2}:{seconds:D2}"
+                : $"{minutes:D2}:{seconds:D2}";
             _lblCountdown.Text = $"Sisa waktu: {formatted}";
         }
 

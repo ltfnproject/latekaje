@@ -60,6 +60,7 @@ namespace LatekajeAgent.Services
             {
                 // 1. Bootstrap (device info + policy + directory_version)
                 BootstrapResponse bootstrap = await _api.GetBootstrapAsync(ct).ConfigureAwait(false);
+                ServerClock.SyncFromIso(bootstrap.ServerTime);
 
                 if (bootstrap.Device != null)
                 {
@@ -201,6 +202,7 @@ namespace LatekajeAgent.Services
             try
             {
                 PollResponse poll = await _api.PollPolicyAsync(isIdle, ct).ConfigureAwait(false);
+                ServerClock.SyncFromIso(poll.ServerTime);
                 bool wasOnline = IsOnline;
                 IsOnline = true;
                 if (!wasOnline)
@@ -326,6 +328,7 @@ namespace LatekajeAgent.Services
             try
             {
                 BootstrapResponse bootstrap = await _api.GetBootstrapAsync(ct).ConfigureAwait(false);
+                ServerClock.SyncFromIso(bootstrap.ServerTime);
                 IsOnline = true;
                 StatusChanged?.Invoke(true, null);
 

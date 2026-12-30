@@ -637,11 +637,11 @@ namespace LatekajeAgent.Forms
             try
             {
                 TimeZoneInfo wibZone = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
-                wibNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, wibZone);
+                wibNow = TimeZoneInfo.ConvertTimeFromUtc(ServerClock.UtcNow.UtcDateTime, wibZone);
             }
             catch
             {
-                wibNow = DateTime.Now;
+                wibNow = ServerClock.UtcNow.ToLocalTime().DateTime;
             }
 
             CultureInfo idCulture;
@@ -900,13 +900,18 @@ namespace LatekajeAgent.Forms
             _btnDefer.Visible = !_policy.PopupRequired;
             _lblEnterHint.Visible = _policy.PopupRequired;
 
+            bool canRaiseWindow = !IsHandleCreated || Visible;
+
             if (_policy.PopupRequired)
             {
                 FormBorderStyle = FormBorderStyle.None;
                 ControlBox = false;
                 MaximizeBox = false;
                 MinimizeBox = false;
-                TopMost = true;
+                if (canRaiseWindow)
+                {
+                    TopMost = true;
+                }
                 ShowInTaskbar = true;
                 BackColor = Color.FromArgb(7, 13, 25);
                 _cardPanel.CornerRadius = CardCornerRadius;
@@ -918,7 +923,10 @@ namespace LatekajeAgent.Forms
                 _btnShutdown.Visible = true;
                 _lblSchoolTag.Visible = true;
                 _versionPill.Visible = true;
-                WindowState = FormWindowState.Maximized;
+                if (canRaiseWindow)
+                {
+                    WindowState = FormWindowState.Maximized;
+                }
                 LayoutCardAndContents();
                 PositionControls();
                 Invalidate();
@@ -927,12 +935,18 @@ namespace LatekajeAgent.Forms
             {
                 StopFadeTimer();
                 Opacity = 1.0;
-                WindowState = FormWindowState.Normal;
+                if (canRaiseWindow)
+                {
+                    WindowState = FormWindowState.Normal;
+                }
                 FormBorderStyle = FormBorderStyle.FixedDialog;
                 ControlBox = true;
                 MaximizeBox = false;
                 MinimizeBox = true;
-                TopMost = true;
+                if (canRaiseWindow)
+                {
+                    TopMost = true;
+                }
                 ShowInTaskbar = true;
                 BackColor = _isDarkTheme ? Color.FromArgb(22, 32, 50) : Color.White;
                 _cardPanel.CornerRadius = 0;

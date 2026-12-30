@@ -1,9 +1,30 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace LatekajeAgent.Models
 {
+    public static class ServerClock
+    {
+        private static long _offsetTicks;
+
+        public static void SyncFromIso(string? serverTimeIso)
+        {
+            if (string.IsNullOrWhiteSpace(serverTimeIso))
+            {
+                return;
+            }
+
+            if (DateTimeOffset.TryParse(serverTimeIso, out DateTimeOffset serverTime))
+            {
+                long ticks = (serverTime.ToUniversalTime() - DateTimeOffset.UtcNow).Ticks;
+                Interlocked.Exchange(ref _offsetTicks, ticks);
+            }
+        }
+
+        public static DateTimeOffset UtcNow => DateTimeOffset.UtcNow.AddTicks(Interlocked.Read(ref _offsetTicks));
+    }
     public sealed class AgentConfig
     {
         [JsonPropertyName("server_url")]
@@ -62,7 +83,7 @@ namespace LatekajeAgent.Models
             return Active
                 && !string.IsNullOrWhiteSpace(Until)
                 && DateTimeOffset.TryParse(Until, out DateTimeOffset until)
-                && until > DateTimeOffset.UtcNow;
+                && until.ToUniversalTime() > ServerClock.UtcNow;
         }
     }
 
@@ -169,7 +190,7 @@ namespace LatekajeAgent.Models
             return Active
                 && !string.IsNullOrWhiteSpace(Until)
                 && DateTimeOffset.TryParse(Until, out DateTimeOffset until)
-                && until > DateTimeOffset.UtcNow;
+                && until.ToUniversalTime() > ServerClock.UtcNow;
         }
     }
 
