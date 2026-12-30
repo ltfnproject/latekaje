@@ -87,7 +87,8 @@ class ApiV1Test extends TestCase
             ->assertOk()
             ->assertJsonPath('status', 'ok')
             ->assertJsonPath('service', 'LATEKAJE v4 API')
-            ->assertJsonPath('version', 'v1');
+            ->assertJsonPath('version', 'v1')
+            ->assertJsonPath('app_version', \App\Filament\Pages\AboutApp::APP_VERSION);
 
         // 2. Unauthenticated -> 401
         $this->getJson('/api/v1/me')->assertUnauthorized();

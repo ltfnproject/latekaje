@@ -379,15 +379,25 @@ class DeviceAgentReleaseService
         ]);
     }
 
+    private static function scriptAgentVersionLabel(): string
+    {
+        $raw = trim((string) (self::currentRelease()['version'] ?? ''));
+        $clean = preg_replace('/[^0-9A-Za-z._-]/', '', $raw) ?? '';
+
+        return $clean !== '' ? $clean : '1.5.0';
+    }
+
     /**
      * Hasilkan helper C:\Program Files\LATEKAJE-Agent\apply-update.ps1 untuk auto-update AtStartup & LiveMode (SYSTEM).
      */
     public static function generateApplyUpdateScript(): string
     {
-        return <<<'PS1'
+        $ver = self::scriptAgentVersionLabel();
+
+        $script = <<<'PS1'
 # ==============================================================================
 # LATEKAJE Lab Agent - Smart Auto-Updater (AtStartup & LiveMode / SYSTEM)
-# Inventaris TJKT - SMK Walisongo Pecangaan (v1.4.4)
+# Inventaris TJKT - SMK Walisongo Pecangaan (v__AGENT_VERSION__)
 # ==============================================================================
 
 param(
@@ -572,6 +582,8 @@ try {
     exit 0
 }
 PS1;
+
+        return str_replace('__AGENT_VERSION__', $ver, $script);
     }
 
     /**
@@ -606,7 +618,7 @@ $UpdaterTaskName     = "LATEKAJE-Lab-Agent-Updater"
 $LiveUpdaterTaskName = "LATEKAJE-Lab-Agent-LiveUpdater"
 $WatchdogServiceName = "LATEKAJEWatchdog"
 
-Write-Host "=== Memasang / Memperbarui LATEKAJE Lab Agent (v1.4.4) ===" -ForegroundColor Cyan
+Write-Host "=== Memasang / Memperbarui LATEKAJE Lab Agent (v__AGENT_VERSION__) ===" -ForegroundColor Cyan
 
 # 2. Hentikan Windows Service Watchdog & proses lama jika sedang berjalan (lepas file lock .exe)
 $existingWatchdog = Get-Service -Name $WatchdogServiceName -ErrorAction SilentlyContinue
@@ -736,7 +748,11 @@ if (Test-Path $TargetExe) {
 Write-Host "=== Selesai ===" -ForegroundColor Cyan
 PS1;
 
-        return str_replace('__APPLY_UPDATE_SCRIPT__', self::generateApplyUpdateScript(), $template);
+        return str_replace(
+            ['__APPLY_UPDATE_SCRIPT__', '__AGENT_VERSION__'],
+            [self::generateApplyUpdateScript(), self::scriptAgentVersionLabel()],
+            $template,
+        );
     }
 
     /**

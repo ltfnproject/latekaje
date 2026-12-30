@@ -8,9 +8,9 @@ use Filament\Support\Icons\Heroicon;
 
 class AboutApp extends Page
 {
-    public const APP_VERSION = '4.0.0';
+    public const APP_VERSION = '4.3.0';
 
-    public const RELEASE_LABEL = 'LATEKAJE v4 — TJKT Production';
+    public const RELEASE_LABEL = 'LATEKAJE v4.3 — TJKT Production';
 
     protected static string|\BackedEnum|null $navigationIcon = Heroicon::OutlinedInformationCircle;
 
