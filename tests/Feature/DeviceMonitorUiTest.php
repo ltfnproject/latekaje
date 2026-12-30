@@ -1224,4 +1224,61 @@ class DeviceMonitorUiTest extends TestCase
         $this->assertNull(DeviceAgentReleaseService::currentRelease());
         $this->assertFalse(Storage::disk('local')->exists($release['relative_path']));
     }
+
+    public function test_tab2_sessions_custom_pagination_renders_cleanly_and_navigates_pages(): void
+    {
+        $admin = $this->makeUser('admin');
+        $unit = $this->makePcUnit();
+        $client = DeviceAgentService::registerOrPair($unit['item'])['client'];
+
+        // Pastikan terjemahan pagination bahasa Indonesia tersedia
+        $this->assertSame('&laquo; Sebelumnya', trans('pagination.previous', [], 'id'));
+        $this->assertSame('Berikutnya &raquo;', trans('pagination.next', [], 'id'));
+
+        // Buat 18 sesi (lebih dari batas 15/halaman -> 2 halaman)
+        for ($i = 1; $i <= 18; $i++) {
+            DeviceUsageSession::create([
+                'session_uuid' => (string) Str::uuid(),
+                'device_client_id' => $client->id,
+                'asset_item_id' => $unit['item']->id,
+                'borrower_code' => sprintf('NIS%04d', $i),
+                'borrower_name' => sprintf('Siswa Paginasi %02d', $i),
+                'borrower_group' => 'XI TJKT A',
+                'tracking_level' => 1,
+                'started_at' => now()->subMinutes(100 - $i),
+                'ended_at' => now()->subMinutes(95 - $i),
+                'duration_minutes' => 5,
+                'end_reason' => DeviceUsageSession::END_REASON_NORMAL,
+                'sync_source' => DeviceUsageSession::SYNC_SOURCE_ONLINE,
+            ]);
+        }
+
+        $this->actingAs($admin);
+
+        // Halaman 1 (diurutkan terbaru dulu: sesi 18..04)
+        $lw = Livewire::test(DeviceMonitor::class)
+            ->call('setTab', DeviceMonitor::TAB_SESSIONS)
+            ->set('sessionDeviceClientId', (string) $client->id)
+            ->assertDontSee('pagination.previous')
+            ->assertDontSee('pagination.next')
+            ->assertDontSee('<svg', false)
+            ->assertSee('Menampilkan 1–15 dari 18 sesi')
+            ->assertSee('Sebelumnya')
+            ->assertSee('Berikutnya')
+            ->assertSee('Siswa Paginasi 18')
+            ->assertDontSee('Siswa Paginasi 01');
+
+        // Pindah ke halaman 2 via nextPage('sessionsPage')
+        $lw->call('nextPage', 'sessionsPage')
+            ->assertSee('Menampilkan 16–18 dari 18 sesi')
+            ->assertSee('Siswa Paginasi 01')
+            ->assertSee('Siswa Paginasi 03')
+            ->assertDontSee('Siswa Paginasi 18');
+
+        // Kembali ke halaman 1 via gotoPage(1, 'sessionsPage')
+        $lw->call('gotoPage', 1, 'sessionsPage')
+            ->assertSee('Menampilkan 1–15 dari 18 sesi')
+            ->assertSee('Siswa Paginasi 18')
+            ->assertDontSee('Siswa Paginasi 01');
+    }
 }

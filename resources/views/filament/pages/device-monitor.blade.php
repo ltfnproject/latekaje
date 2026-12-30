@@ -101,6 +101,13 @@
         .lk-dm-progress { height: 0.65rem; border-radius: 9999px; background: var(--lk-surface-alt); overflow: hidden; display: flex; border: 1px solid var(--lk-border-subtle); }
         .lk-dm-progress-active { background: var(--lk-success-text); }
         .lk-dm-progress-idle { background: var(--lk-primary); }
+        .lk-dm-pagination {
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 0.65rem; margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--lk-border-subtle);
+        }
+        .lk-dm-pagination-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+        .lk-dm-pagination-dots { padding: 0 0.25rem; font-size: 0.82rem; color: var(--lk-text-muted); user-select: none; }
+        .lk-dm-btn-primary[aria-current="page"]:disabled { opacity: 1; cursor: default; }
     </style>
 
     <div class="lk-dm-wrap">
@@ -728,8 +735,87 @@
                         </table>
                     </div>
 
-                    <div style="margin-top:0.85rem;">
-                        {{ $sessions->links() }}
+                    <div class="lk-dm-pagination">
+                        <div class="lk-dm-sub" style="margin:0;">
+                            Menampilkan {{ $sessions->firstItem() }}–{{ $sessions->lastItem() }} dari {{ number_format($sessions->total()) }} sesi
+                        </div>
+
+                        @if ($sessions->hasPages())
+                            @php
+                                $currentPage = $sessions->currentPage();
+                                $lastPage = $sessions->lastPage();
+                                $windowStart = max(1, $currentPage - 2);
+                                $windowEnd = min($lastPage, $currentPage + 2);
+                                $pageLinks = [];
+
+                                if ($windowStart > 1) {
+                                    $pageLinks[] = 1;
+                                    if ($windowStart > 2) {
+                                        $pageLinks[] = '...';
+                                    }
+                                }
+                                for ($p = $windowStart; $p <= $windowEnd; $p++) {
+                                    $pageLinks[] = $p;
+                                }
+                                if ($windowEnd < $lastPage) {
+                                    if ($windowEnd < $lastPage - 1) {
+                                        $pageLinks[] = '...';
+                                    }
+                                    $pageLinks[] = $lastPage;
+                                }
+                            @endphp
+                            <nav class="lk-dm-pagination-nav" aria-label="Navigasi halaman riwayat pemakaian">
+                                <button
+                                    type="button"
+                                    wire:click="previousPage('sessionsPage')"
+                                    wire:loading.attr="disabled"
+                                    @disabled($sessions->onFirstPage())
+                                    class="lk-dm-btn lk-dm-btn-sm"
+                                >
+                                    &larr; Sebelumnya
+                                </button>
+
+                                @foreach ($pageLinks as $pageItem)
+                                    @if ($pageItem === '...')
+                                        <span
+                                            wire:key="sessions-page-dots-{{ $loop->index }}"
+                                            class="lk-dm-pagination-dots"
+                                            aria-hidden="true"
+                                        >&hellip;</span>
+                                    @elseif ($pageItem === $currentPage)
+                                        <button
+                                            type="button"
+                                            wire:key="sessions-page-{{ $pageItem }}"
+                                            disabled
+                                            aria-current="page"
+                                            class="lk-dm-btn lk-dm-btn-sm lk-dm-btn-primary"
+                                        >
+                                            {{ $pageItem }}
+                                        </button>
+                                    @else
+                                        <button
+                                            type="button"
+                                            wire:key="sessions-page-{{ $pageItem }}"
+                                            wire:click="gotoPage({{ $pageItem }}, 'sessionsPage')"
+                                            wire:loading.attr="disabled"
+                                            class="lk-dm-btn lk-dm-btn-sm"
+                                        >
+                                            {{ $pageItem }}
+                                        </button>
+                                    @endif
+                                @endforeach
+
+                                <button
+                                    type="button"
+                                    wire:click="nextPage('sessionsPage')"
+                                    wire:loading.attr="disabled"
+                                    @disabled(! $sessions->hasMorePages())
+                                    class="lk-dm-btn lk-dm-btn-sm"
+                                >
+                                    Berikutnya &rarr;
+                                </button>
+                            </nav>
+                        @endif
                     </div>
                 @endif
             </div>
